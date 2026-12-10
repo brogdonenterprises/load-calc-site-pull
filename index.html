@@ -272,7 +272,9 @@ async function permits(a){
       h+=`<h3 style="margin:18px 0 6px">Denver residential construction permits at this address</h3>`+(rows.length?`<div class="scroll"><table class="stack"><thead><tr><th>Issued</th><th>Permit</th><th>Type</th><th>Value</th><th>Contractor</th><th>Final</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${r.DATE_ISSUED?new Date(r.DATE_ISSUED).toLocaleDateString():''}</td><td>${esc(r.PERMIT_NUM)}</td><td>${esc(r.CLASS)}</td><td>${r.VALUATION?'$'+Math.round(r.VALUATION).toLocaleString():''}</td><td>${esc(r.CONTRACTOR_NAME)}</td><td>${r.FINAL_DATE?new Date(r.FINAL_DATE).toLocaleDateString():'Open'}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">None found for this street number and name. Check the portal for older and mechanical permits.</p>');
     }catch(e){h+='<p class="muted">Denver open data did not answer. Use the portal link.</p>'}
   }else h+='<p class="muted" style="margin-top:12px">Only Denver publishes permits as open data that this page can read. Everywhere else, open the portal and search the address (about a minute).</p>';
+  h+=`<div class="actions"><button class="go" type="button" id="askc">Copy permit request for Claude</button><span class="muted" id="askmsg" role="status">Paste it into any Claude chat (or the Claude side panel in Chrome). Claude searches the portal in your Chrome and returns every permit.</span></div>`;
   $('#permits').innerHTML=h;
+  cur.office=off?off.url:fall;cur.label=label;
 }
 async function limitedMode(addr){
   $('#maplinks').innerHTML=`<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}">Google Maps (switch to satellite)</a><a href="https://www.zillow.com/homes/${encodeURIComponent(addr)}_rb/">Zillow</a>`;
@@ -327,6 +329,9 @@ $('#copy').addEventListener('click',async()=>{
     $('#notes').value?'Notes: '+$('#notes').value:''].filter(Boolean);
   try{await navigator.clipboard.writeText(L.join('\n'));$('#copied').textContent='Copied.'}catch(e){$('#copied').textContent='Copy blocked. Select the notes box text instead.'}
 });
+$('#permits').addEventListener('click',async e=>{if(e.target.id!=='askc'||!cur)return;
+  const t=`Permit lookup: ${cur.match||cur.addr}\nIssued by: ${cur.label||'unknown'}${cur.parcel?'\nParcel: '+cur.parcel:''}\nPortal: ${cur.office||''}\nUse Chrome to search that portal by address. List every permit (date, number, type, description, contractor, status), newest first, mechanical/HVAC first. Say if none found.`;
+  try{await navigator.clipboard.writeText(t);$('#askmsg').textContent='Copied. Paste it into a Claude chat or the Chrome side panel.'}catch(err){$('#askmsg').textContent='Copy blocked by the browser.'}});
 $('#f').addEventListener('submit',e=>{e.preventDefault();const v=$('#addr').value.trim();if(v.length<6){status('Type a full address.');return}SV('last',v);pull(v).catch(err=>status('Something failed: '+err.message))});
 initMap();renderChecklist();
 const last=ST('last');if(last)$('#addr').value=last;
