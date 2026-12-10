@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Load Calc Site Pull</title>
+<meta name="claude:search" content="A one-box address lookup for HVAC load calculation prep. Paste an address and it pulls parcel lines, building footprints, size and orientation onto a satellite map, finds the permit office for that address, and lists the Manual J inputs still to measure on site. Styled like a steel control panel with a big map readout.">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* VOICE: a field tool for a comfort advisor, calm and exact, read in a truck or a kitchen.
+   IDEA: a steel control panel: one big map readout, thin data strips beside it.
+   PICTURE: the satellite map with parcel lines and footprints drawn on it.
+   COLOUR and TYPE: steel panel, black ink, white cards, alarm red for actions and warnings; Inter Tight + Inter.
+   LAYOUT: entry bar on top, map 58% left, readout strips right, then permits and Manual J checklist bands. */
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--panel:light-dark(#ffffff,#1f2327);--ink:light-dark(#0b0d0f,#eef1f3);--mute:light-dark(#4a535b,#9aa4ad);--line:light-dark(#b9c2c9,#2d3338);--red:#e8251a;--ok:light-dark(#1d6b3a,#5fd38a);--warn:light-dark(#8a5a00,#f2b84b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Inter Tight",Inter,sans-serif;font-weight:600;line-height:1.05;text-wrap:balance;margin:0}
+h1{font-size:clamp(26px,4vw,40px)}h2{font-size:22px;margin-bottom:12px}
+.band{padding:clamp(18px,3vw,40px) max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.top{background:#0b0d0f;color:#eef1f3}
+.top p{color:#b9c2c9;margin:6px 0 16px;max-width:70ch}
+form{display:flex;gap:10px;flex-wrap:wrap}
+input[type=text],select,textarea{font:16px Inter,sans-serif;padding:12px 14px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink)}
+form input{flex:1 1 320px;min-height:48px;background:#fff;color:#0b0d0f;border:0}
+button{font:600 16px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button.go{background:var(--red);border-color:var(--red);color:#fff;min-width:120px}
+button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+#status{margin-top:10px;font-size:14px;color:#b9c2c9;min-height:1.5em}
+.note{border-left:4px solid var(--red);background:var(--panel);padding:12px 16px;border-radius:4px;margin:0 0 16px}
+.grid{display:grid;grid-template-columns:minmax(0,58fr) minmax(0,42fr);gap:16px}
+@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
+#map{height:min(62vh,560px);min-height:340px;border-radius:6px;background:#0b0d0f;border:1px solid var(--line)}
+.maplinks{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:8px;font-size:14px}
+a{color:inherit;text-underline-offset:3px}
+.legend{display:flex;gap:16px;font-size:13px;color:var(--mute);margin-top:6px;flex-wrap:wrap}
+.sw{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:6px}
+.strips{display:flex;flex-direction:column;gap:8px}
+.strip{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:baseline}
+.strip .k{font-size:13px;color:var(--mute)}
+.strip .v{font-size:18px;font-weight:600;grid-column:1}
+.strip .src{font-size:13px;color:var(--mute);grid-column:1/3}
+.tag{grid-row:1/3;grid-column:2;font:600 13px Inter;padding:2px 8px;border-radius:4px;border:1px solid currentColor;white-space:nowrap}
+.tH{color:var(--ok)}.tM{color:var(--warn)}.tU{color:var(--red)}
+.big .v{font-size:clamp(28px,4vw,40px);font-family:"Inter Tight",sans-serif}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:16px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--mute);font-weight:600}
+.scroll{overflow-x:auto}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+.ck{display:flex;gap:10px;align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--line)}
+.ck input{width:22px;height:22px;margin-top:2px;flex:none;accent-color:var(--red)}
+.ck small{display:block;color:var(--mute);font-size:13px}
+.pill{font-size:12px;font-weight:600;padding:1px 6px;border-radius:4px;background:var(--bg);margin-left:6px;white-space:nowrap}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+textarea{width:100%;min-height:90px;margin-top:10px}
+.muted{color:var(--mute);font-size:14px}
+.hide{display:none!important}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="band top"><div class="wrap">
+  <h1>Load calc site pull</h1>
+  <p>Paste one address. It pulls the parcel, the building footprint, size and facing, puts them on a satellite map, finds who issues permits there, and lists what you still have to measure for the Manual J.</p>
+  <form id="f"><input id="addr" type="text" autocomplete="street-address" placeholder="Street, city, CO zip" aria-label="Property address"><button class="go" type="submit">Pull</button></form>
+  <div id="status" role="status">Front Range addresses. Paste one and press Pull.</div>
+</div></header>
+
+<main>
+<section class="band"><div class="wrap">
+  <div id="limited" class="note hide"><b>Live map data didn't load.</b> Inside claude.ai, pages can't reach county map servers. Open the web link instead: <a href="https://brogdonenterprises.github.io/load-calc-site-pull/">brogdonenterprises.github.io/load-calc-site-pull</a>. Anywhere else, check your connection and try again. Below you still get the checklist and map links.</div>
+  <div class="grid">
+    <div>
+      <div id="map" aria-label="Satellite map"></div>
+      <div class="legend"><span><span class="sw" style="background:#ffd400"></span>Parcel line (county data)</span><span><span class="sw" style="background:#00e5ff"></span>Building footprint</span><span><span class="sw" style="background:#e8251a"></span>Front of house (estimate)</span></div>
+      <div class="maplinks" id="maplinks"></div>
+    </div>
+    <div class="strips" id="facts"><div class="strip"><span class="k">Waiting for an address</span><span class="v">No property loaded</span></div></div>
+  </div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+  <h2>Permit history</h2>
+  <div class="card" id="permits"><p class="muted">Pull an address to see who issues permits there.</p></div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+  <h2>Manual J inputs</h2>
+  <p class="muted" style="margin-top:-6px">Auto = pulled above, still confirm on site. Site = measure or look. Items marked High move the result most, per the ICC/ACCA code notes.</p>
+  <div class="cols" id="checklist"></div>
+  <textarea id="notes" placeholder="Site notes: window sizes by side, attic R-value, duct location, blower door number if you have one"></textarea>
+  <div class="actions"><button class="go" id="copy" type="button">Copy summary</button><button id="clear" type="button">Clear checks</button><span id="copied" class="muted" role="status"></span></div>
+</div></section>
+
+<footer class="band muted" style="padding-top:0"><div class="wrap">
+  Data: address match by Esri World Geocoder; parcels from Colorado OIT Public Parcels (county assessor data); footprints from FEMA/ORNL USA Structures; city limits from Colorado OIT; imagery by Esri, Maxar, Earthstar Geographics; Denver permits from Denver Open Data. Estimates are tagged U and need a site check. Cool Calc still does the actual Manual J.
+</div></footer>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const safeUrl=u=>/^https:\/\//i.test(u||'')?u:'';
+const SVC={
+  geo:'https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates',
+  parcel:'https://gis.colorado.gov/Public/rest/services/Address_and_Parcel/Colorado_Public_Parcels/MapServer/0/query',
+  muni:'https://gis.colorado.gov/public/rest/services/OIT/Colorado_State_Basemap/MapServer/34/query',
+  bldg:'https://services2.arcgis.com/FiaPA4ga0iQKduv3/ArcGIS/rest/services/USA_Structures_View/FeatureServer/0/query',
+  denver:'https://services1.arcgis.com/zdB7qR0BtYrg0Xpl/ArcGIS/rest/services/ODC_DEV_RESIDENTIALCONSTPERMIT_P/FeatureServer/316/query'
+};
+/* Permit offices. Verified links checked 2026-12-08. Others fall back to a web search. */
+const OFFICES={
+  'Denver':{name:'Denver Community Planning and Development',url:'https://aca-prod.accela.com/DENVER/Default.aspx',api:'Yes. Residential construction permits are open data (pulled below). Mechanical-only permits may not be in it.'},
+  'Littleton':{name:'City of Littleton eTRAKiT',url:'https://permit9.littletonco.gov/eTRAKiT/License2Application/Search/permit.aspx',api:'No. Search by address on the portal.'},
+  'Lakewood':{name:'City of Lakewood Building',url:'https://www.lakewoodco.gov/Local-Government/Departments/Public-Works/Building-and-Construction-Permits',api:'No open API found.'},
+  'Centennial':{name:'City of Centennial Permits',url:'https://www.centennialco.gov/services/permits',api:'No open API found.'},
+  'Aurora':{name:'City of Aurora permit management',url:'https://amandacommerce.auroragov.org/BuildingPlanReviewPub/',api:'No open API found.'},
+  'Westminster':{name:'City of Westminster permits (eTRAKiT)',url:'https://westminsterco.gov/Government/Departments/CommunityServices/ApplyforaPermitorProject',api:'No open API found.'},
+  'Broomfield':{name:'Broomfield Building Division',url:'https://broomfield.org/building',api:'No open API found.'},
+  'Louisville':{name:'Louisville Citizen Self Service',url:'https://www.louisvilleco.gov/local-government/government/departments/building-safety/css-online-portal',api:'No open API found.'},
+  'Fort Collins':{name:'Fort Collins Accela',url:'https://accela-aca.fcgov.com/',api:'No open API found.'},
+  'Colorado Springs':{name:'Pikes Peak Regional Building Department',url:'https://www.pprbd.org/',api:'No open API found.'},
+  'Fountain':{name:'Pikes Peak Regional Building Department',url:'https://www.pprbd.org/',api:'No open API found.'},
+  'Manitou Springs':{name:'Pikes Peak Regional Building Department',url:'https://www.pprbd.org/',api:'No open API found.'},
+  'Monument':{name:'Pikes Peak Regional Building Department',url:'https://www.pprbd.org/',api:'No open API found.'},
+  'Palmer Lake':{name:'Pikes Peak Regional Building Department',url:'https://www.pprbd.org/',api:'No open API found.'},
+  'Woodland Park':{name:'Pikes Peak Regional Building Department',url:'https://www.pprbd.org/',api:'No open API found.'}
+};
+const COUNTY={
+  'JEFFERSON':{name:'Jefferson County Citizen Portal (unincorporated, e.g. Ken Caryl)',url:'https://citizenportal.jeffco.us/citizenportal/app/landing',api:'No. Older plans need a records request (NextRequest).'},
+  'DOUGLAS':{name:'Douglas County Building permit search (unincorporated, e.g. Highlands Ranch)',url:'https://apps.douglas.co.us/building/services/',api:'No. Search by address or permit number. It also has a jurisdiction checker.'},
+  'BOULDER':{name:'Boulder County permit records (unincorporated, 2009 on)',url:'https://bouldercounty.gov/property-and-land/land-use/building/building-permit-search-statistics/',api:'No open API found.'},
+  'LARIMER':{name:'Larimer County Citizen Self Service (unincorporated)',url:'https://www.larimer.gov/citizen-self-serve-help',api:'No. Older records by research request.'},
+  'EL PASO':{name:'Pikes Peak Regional Building Department',url:'https://www.pprbd.org/',api:'No open API found.'},
+  'TELLER':{name:'Teller County permit address search',url:'https://cdd.tellercounty.gov/permitweb/PublicAccess/AddressSearch.aspx',api:'No open API found.'}
+};
+const CHECK=[
+  ['Design conditions',[
+    ['wx','Weather station and outdoor design temps','Cool Calc sets these from the address. Confirm the station is the closest one.','High','auto'],
+    ['indoor','Indoor design temps','Heating 70°F, cooling 75°F at about 50% RH unless local code says otherwise.','High','site'],
+    ['orient','House orientation (which way the front faces)','Estimate shown above. Confirm with a phone compass.','','auto']]],
+  ['Size and shape',[
+    ['sqft','Conditioned square feet, by floor','Footprint estimate above includes an attached garage. Take assessor finished sq ft and measure.','','auto'],
+    ['stories','Stories and ceiling heights','Height-based guess above. Note vaulted rooms and split levels.','','auto'],
+    ['bsmt','Basement or crawlspace, finished or not','Below-grade wall area and insulation.','','site']]],
+  ['Glass',[
+    ['win','Window and glass door area, by side of house','Biggest single input after design temps.','High','site'],
+    ['winu','Window type (U-value, SHGC), frames, panes','Look for the NFRC label or count panes; note low-E.','High','site'],
+    ['shade','Shading: overhangs, screens, trees, blinds','','','site'],
+    ['sky','Skylights: size, type, which way they face','','Medium','site']]],
+  ['Envelope',[
+    ['ceil','Ceiling under attic: insulation R-value, roof color','Measure attic insulation depth.','High','site'],
+    ['walls','Walls: construction and insulation','Year built helps here (pre-1980 often little or none).','','site'],
+    ['floors','Floors over garage or crawlspace','','','site'],
+    ['doors','Exterior doors: count and type','','','site'],
+    ['infil','Air tightness (tight to loose, or blower door CFM50)','','Medium','site']]],
+  ['Systems and people',[
+    ['ducts','Duct location, insulation and leakage','Attic and garage ducts add a lot of load.','High','site'],
+    ['vent','Mechanical ventilation (continuous fans, ERV/HRV)','Bath and kitchen fans that run only now and then don\'t count.','Medium','site'],
+    ['occ','Occupants (bedrooms + 1) and appliances','','','auto'],
+    ['extra','Unusual loads: hot tub, sunroom, big electronics','','','site']]]
+];
+let map,layers,cur=null,live=true;
+const ST=k=>{try{return JSON.parse(localStorage.getItem('lcsp:'+k)||'null')}catch(e){return null}};
+const SV=(k,v)=>{try{localStorage.setItem('lcsp:'+k,JSON.stringify(v))}catch(e){}};
+const status=t=>{$('#status').textContent=t};
+const qs=o=>Object.entries(o).map(([k,v])=>k+'='+encodeURIComponent(v)).join('&');
+async function getJ(url,params){
+  const r=await fetch(url+'?'+qs(params),{signal:AbortSignal.timeout?AbortSignal.timeout(15000):undefined});
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  const j=await r.json();if(j.error)throw new Error(j.error.message||'service error');return j;
+}
+function initMap(){
+  if(!window.L){$('#map').innerHTML='<p style="color:#b9c2c9;padding:16px">Map library did not load.</p>';return}
+  map=L.map('map',{zoomControl:true}).setView([39.68,-105.0],10);
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:21,maxNativeZoom:19,attribution:'Imagery: Esri, Maxar, Earthstar Geographics'}).addTo(map);
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',{maxZoom:21,maxNativeZoom:19,opacity:.8}).addTo(map);
+  layers=L.layerGroup().addTo(map);
+}
+function strip(k,v,src,tag,big){
+  return `<div class="strip${big?' big':''}"><span class="k">${esc(k)}</span>${tag?`<span class="tag t${tag}" title="${{H:'High: primary source',M:'Medium: secondary or derived',U:'Uncertain: estimate, check on site'}[tag]}">${tag}</span>`:''}<span class="v">${v}</span>${src?`<span class="src">${src}</span>`:''}</div>`;
+}
+function bearing(a,b){const r=Math.PI/180,y=Math.sin((b[0]-a[0])*r)*Math.cos(b[1]*r),x=Math.cos(a[1]*r)*Math.sin(b[1]*r)-Math.sin(a[1]*r)*Math.cos(b[1]*r)*Math.cos((b[0]-a[0])*r);return(Math.atan2(y,x)/r+360)%360}
+const DIRS=['N','NE','E','SE','S','SW','W','NW'];const dir=d=>DIRS[Math.round(d/45)%8];
+function centroid(ring){let x=0,y=0;ring.forEach(p=>{x+=p[0];y+=p[1]});return[x/ring.length,y/ring.length]}
+function inRing(pt,ring){let c=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const[a,b]=ring[i],[e,f]=ring[j];if((b>pt[1])!==(f>pt[1])&&pt[0]<(e-a)*(pt[1]-b)/(f-b)+a)c=!c}return c}
+function outerRing(g){return g.type==='Polygon'?g.coordinates[0]:g.coordinates[0][0]}
+function longWall(ring){let best=0,brg=0;for(let i=1;i<ring.length;i++){const a=ring[i-1],b=ring[i],dx=(b[0]-a[0])*Math.cos(a[1]*Math.PI/180),dy=b[1]-a[1],l=dx*dx+dy*dy;if(l>best){best=l;brg=bearing(a,b)}}return brg}
+function storiesFrom(h){if(h==null)return null;return h<=6?1:h<=9?2:3}
+
+async function pull(addr){
+  cur={addr,when:new Date().toLocaleString()};
+  layers&&layers.clearLayers();
+  const facts=[];const links=[];
+  links.push(`<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}">Google Maps (switch to satellite)</a>`);
+  links.push(`<a href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=">Street View</a>`);
+  status('Finding the address…');$('#limited').classList.add('hide');
+  let g;
+  try{
+    const j=await getJ(SVC.geo,{SingleLine:addr,f:'json',maxLocations:1,outFields:'Match_addr,AddNum,StPreDir,StName,StType,City,Subregion,Region,Postal,X,Y,DisplayX,DisplayY,Score'});
+    g=j.candidates&&j.candidates[0];
+    if(!g){status('No match for that address. Check the spelling and add the city.');return}
+  }catch(e){live=false;$('#limited').classList.remove('hide');status('Live map data did not load. See the note below.');await limitedMode(addr);return}
+  const a=g.attributes,pt=[a.DisplayX||g.location.x,a.DisplayY||g.location.y],street=[a.X||pt[0],a.Y||pt[1]];
+  cur.match=a.Match_addr;cur.county=(a.Subregion||'').replace(/ County$/,'');cur.score=g.score;
+  links[1]=`<a href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${street[1]},${street[0]}&heading=${Math.round(bearing(street,pt))}">Street View</a>`;
+  if(map){map.setView([pt[1],pt[0]],19);L.circleMarker([pt[1],pt[0]],{radius:5,color:'#e8251a',fillOpacity:1}).addTo(layers)}
+  status('Pulling parcel, footprint and city limits…');
+  const P={geometry:pt.join(','),geometryType:'esriGeometryPoint',inSR:4326,spatialRel:'esriSpatialRelIntersects',f:'geojson',outSR:4326};
+  const [par,mun]=await Promise.allSettled([
+    getJ(SVC.parcel,{...P,outFields:'countyName,parcel_id,account,situsAdd,sitAddCty,landSqft,landAcres,landUseDsc,zoningDesc,URL,dateReceived'}),
+    getJ(SVC.muni,{...P,f:'json',outFields:'cityname',returnGeometry:false})
+  ]);
+  let parcel=par.status==='fulfilled'&&par.value.features&&par.value.features[0];
+  cur.city=mun.status==='fulfilled'&&mun.value.features&&mun.value.features[0]?mun.value.features[0].attributes.cityname:null;
+  if(mun.status!=='fulfilled')cur.city=undefined;
+  let bq={...P,geometry:pt.join(','),distance:40,units:'esriSRUnit_Meter'};
+  if(parcel&&map){
+    const pl=L.geoJSON(parcel,{style:{color:'#ffd400',weight:3,fill:false}}).addTo(layers);
+    map.fitBounds(pl.getBounds(),{padding:[30,30],maxZoom:20});
+    const b=pl.getBounds();bq={...P,geometry:[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()].join(','),geometryType:'esriGeometryEnvelope'};
+  }
+  let bl=[];
+  try{const j=await getJ(SVC.bldg,{...bq,outFields:'SQFEET,HEIGHT,OCC_CLS,PRIM_OCC,PROP_ADDR,IMAGE_DATE,SOURCE'});bl=j.features||[]}catch(e){}
+  let main=bl.find(f=>inRing(pt,outerRing(f.geometry)))||bl.slice().sort((x,y)=>(y.properties.SQFEET||0)-(x.properties.SQFEET||0))[0];
+  if(map&&bl.length)L.geoJSON({type:'FeatureCollection',features:bl},{style:f=>({color:'#00e5ff',weight:f===main?3:1.5,fillOpacity:f===main?.15:.05})}).addTo(layers);
+  // facts
+  facts.push(strip('Address matched',esc(a.Match_addr),`Esri geocoder, score ${esc(Math.round(g.score))}`,g.score>=95?'H':'M'));
+  if(main){
+    const p=main.properties,fp=Math.round(p.SQFEET||0),st=storiesFrom(p.HEIGHT),ring=outerRing(main.geometry),c=centroid(ring);
+    const front=bearing(c,street),lw=longWall(ring);
+    cur.fp=fp;cur.st=st;cur.front=dir(front);cur.h=p.HEIGHT;
+    facts.push(strip('Footprint, main building',`${fp.toLocaleString()} sq ft`,`USA Structures (FEMA/ORNL), imagery ${p.IMAGE_DATE?new Date(p.IMAGE_DATE).getFullYear():'date unknown'}. Includes attached garage.`,'M',true));
+    facts.push(strip('Stories (estimate)',st?`${st} (height ${p.HEIGHT.toFixed(1)} m)`:'Unknown','From roof height. Split levels and walkouts fool this.','U'));
+    if(st)facts.push(strip('Rough gross floor area',`${(fp*st).toLocaleString()} sq ft`,'Footprint × stories. Not conditioned area: take out garage, add finished basement.','U'));
+    facts.push(strip('Front faces',`${dir(front)} (${Math.round(front)}°)`,`Building center toward the street point. Long walls face ${dir((lw+90)%360)} / ${dir((lw+270)%360)}.`,'M'));
+    if(map){const e=[c[1]+Math.cos(front*Math.PI/180)*.00012,c[0]+Math.sin(front*Math.PI/180)*.00012/Math.cos(c[1]*Math.PI/180)];L.polyline([[c[1],c[0]],e],{color:'#e8251a',weight:4}).addTo(layers)}
+  }else facts.push(strip('Footprint','Not found','No structure in the USA Structures layer here. Measure from the map.','U'));
+  if(parcel){
+    const p=parcel.properties;cur.county=(p.countyName||cur.county||'').replace(/ County$/i,'');cur.parcel=p.parcel_id;cur.assessor=safeUrl(p.URL);
+    facts.push(strip('County and parcel',`${esc(p.countyName)} · ${esc(p.parcel_id||p.account)}`,'Colorado OIT Public Parcels','H'));
+    facts.push(strip('Lot',`${p.landSqft?Math.round(p.landSqft).toLocaleString()+' sq ft':''}${p.landAcres?' · '+(+p.landAcres).toFixed(2)+' ac':''}`,esc(p.landUseDsc||p.zoningDesc||''),'H'));
+    facts.push(strip('Year built and finished sq ft',cur.assessor?`<a href="${esc(cur.assessor)}">Open assessor record</a>`:'Look up on county assessor site','Not in the statewide layer. The assessor record has both.','H'));
+  }else facts.push(strip('Parcel','Not found','This county may not share parcels with the state. Use the county GIS link.','U'));
+  facts.push(strip('Permit office',cur.city===undefined?'City limits check failed':cur.city?esc(cur.city):`Unincorporated ${esc(cur.county)} County`,'Colorado OIT municipal boundaries (not the mailing city)',cur.city===undefined?'U':'H'));
+  $('#facts').innerHTML=facts.join('');
+  $('#maplinks').innerHTML=links.join('');
+  await permits(a);
+  status('Done. Confirm the U items on site.');
+  renderChecklist();
+}
+async function permits(a){
+  const off=cur.city?OFFICES[cur.city]:COUNTY[(cur.county||'').toUpperCase()];
+  const label=cur.city||(cur.county?cur.county+' County (unincorporated)':'Unknown');
+  const fall=`https://www.google.com/search?q=${encodeURIComponent((cur.city||cur.county+' County')+' Colorado building permit search')}`;
+  let h=`<table class="stack"><thead><tr><th>Who issues permits</th><th>Where to look</th><th>Open data?</th></tr></thead><tbody><tr><td>${esc(label)}</td><td>${off?`<a href="${esc(off.url)}">${esc(off.name)}</a>`:`Not in the list yet. <a href="${esc(fall)}">Search for the portal</a>`}</td><td>${esc(off?off.api:'Unknown')}</td></tr>
+  <tr><td>State electrical and plumbing permits</td><td><a href="https://dpo.colorado.gov/EandP/Permits">Colorado DPO Electrical and Plumbing</a></td><td>Only where the state inspects instead of the city.</td></tr></tbody></table>`;
+  if(cur.city==='Denver'&&a&&a.AddNum&&a.StName){
+    try{
+      const j=await getJ(SVC.denver,{where:`ADDRESS_NUMBER=${parseInt(a.AddNum,10)||0} AND UPPER(ADDRESS_STREETNAME)='${String(a.StName).toUpperCase().replace(/'/g,"''")}'`,outFields:'DATE_ISSUED,PERMIT_NUM,CLASS,VALUATION,CONTRACTOR_NAME,FINAL_DATE,ADDRESS',orderByFields:'DATE_ISSUED DESC',returnGeometry:false,f:'json'});
+      const rows=(j.features||[]).map(f=>f.attributes);cur.permits=rows;
+      h+=`<h3 style="margin:18px 0 6px">Denver residential construction permits at this address</h3>`+(rows.length?`<div class="scroll"><table class="stack"><thead><tr><th>Issued</th><th>Permit</th><th>Type</th><th>Value</th><th>Contractor</th><th>Final</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${r.DATE_ISSUED?new Date(r.DATE_ISSUED).toLocaleDateString():''}</td><td>${esc(r.PERMIT_NUM)}</td><td>${esc(r.CLASS)}</td><td>${r.VALUATION?'$'+Math.round(r.VALUATION).toLocaleString():''}</td><td>${esc(r.CONTRACTOR_NAME)}</td><td>${r.FINAL_DATE?new Date(r.FINAL_DATE).toLocaleDateString():'Open'}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">None found for this street number and name. Check the portal for older and mechanical permits.</p>');
+    }catch(e){h+='<p class="muted">Denver open data did not answer. Use the portal link.</p>'}
+  }else h+='<p class="muted" style="margin-top:12px">Only Denver publishes permits as open data that this page can read. Everywhere else, open the portal and search the address (about a minute).</p>';
+  $('#permits').innerHTML=h;
+}
+async function limitedMode(addr){
+  $('#maplinks').innerHTML=`<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}">Google Maps (switch to satellite)</a><a href="https://www.zillow.com/homes/${encodeURIComponent(addr)}_rb/">Zillow</a>`;
+  $('#map').innerHTML='<p style="color:#b9c2c9;padding:16px">Map needs the downloaded file. Use the Google Maps link below for an overhead view.</p>';
+  const facts=[strip('Address',esc(addr),'As typed','')];
+  try{
+    const m=await Promise.race([window.claude?.use?.('mcp'),new Promise(r=>setTimeout(()=>r(null),6000))]);
+    if(m){
+      status('Asking Zillow…');
+      let pay,why='Zillow had nothing for this address.';
+      try{pay=(await m.callTool('Zillow','zillow_property_details_by_address_or_name',{query:addr})).payload}catch(e){pay=null;
+        why={server_not_connected:'Add the Zillow connector in claude.ai Settings, Connectors.',needs_reauth:'Reconnect Zillow in claude.ai Settings, Connectors.',not_in_manifest:'Zillow is turned off for this page.',approval_required:'Allow Zillow when the page asks, then pull again.',tool_error:'Zillow had no record for this address (it only covers homes not for sale).'}[e&&e.code]||why}
+      const find=(o,k,d=0)=>{if(!o||typeof o!=='object'||d>6)return undefined;if(o[k]!=null&&typeof o[k]!=='object')return o[k];for(const v of Object.values(o)){const r=find(v,k,d+1);if(r!==undefined)return r}};
+      if(pay){
+        const yb=find(pay,'yearBuilt'),la=find(pay,'livingArea')||find(pay,'livingAreaValue'),bd=find(pay,'bedrooms'),ba=find(pay,'bathrooms'),sto=find(pay,'stories'),county=find(pay,'county'),ht=find(pay,'heating'),cl=find(pay,'cooling');
+        cur.yb=yb;cur.la=la;cur.beds=bd;cur.county=(county||'').replace(/ County$/,'');
+        facts.push(strip('Year built',yb?esc(yb):'Not given','Zillow (from public records)',yb?'M':'U'));
+        facts.push(strip('Living area',la?esc(Number(la).toLocaleString())+' sq ft':'Not given','Zillow',la?'M':'U',true));
+        if(bd||ba)facts.push(strip('Beds / baths',`${esc(bd??'?')} / ${esc(ba??'?')}`,'Zillow. Occupants for Manual J = bedrooms + 1.','M'));
+        if(sto)facts.push(strip('Stories',esc(sto),'Zillow','M'));
+        if(ht||cl)facts.push(strip('Listed heating / cooling',`${esc(ht??'?')} / ${esc(cl??'?')}`,'Zillow listing data, often outdated','U'));
+        if(county)facts.push(strip('County',esc(county),'Zillow','M'));
+      }else facts.push(strip('Zillow','No data',esc(why),'U'));
+    }
+  }catch(e){}
+  $('#facts').innerHTML=facts.join('');
+  const sel=Object.keys(OFFICES).concat(Object.keys(COUNTY).map(c=>c[0]+c.slice(1).toLowerCase()+' County (unincorporated)'));
+  $('#permits').innerHTML=`<p>Pick the city that issues permits here. Careful: a Littleton mailing address can be unincorporated Jefferson, Arapahoe or Douglas County.</p><select id="pick" aria-label="Permit office"><option value="">Choose…</option>${sel.map(s=>`<option>${esc(s)}</option>`).join('')}</select><div id="pickout" style="margin-top:10px"></div>`;
+  $('#pick').addEventListener('change',e=>{const v=e.target.value,c=v.replace(/ County \(unincorporated\)$/,'').toUpperCase(),o=OFFICES[v]||COUNTY[c];$('#pickout').innerHTML=o?`<a href="${esc(o.url)}">${esc(o.name)}</a> · ${esc(o.api)}`:''});
+  status('Done with what this viewer allows.');
+  renderChecklist();
+}
+function key(){return cur?cur.addr.toLowerCase().replace(/\s+/g,' ').trim():'none'}
+function renderChecklist(){
+  const s=ST('ck:'+key())||{};
+  $('#checklist').innerHTML=CHECK.map(([grp,items])=>`<div class="card"><h3 style="margin:0 0 6px;font-size:17px">${esc(grp)}</h3>${items.map(([id,t,hint,imp,src])=>`<label class="ck"><input type="checkbox" data-id="${id}" ${s[id]?'checked':''}><span>${esc(t)}<span class="pill">${src==='auto'?'Auto':'Site'}</span>${imp?`<span class="pill" style="color:var(--red)">${esc(imp)}</span>`:''}${hint?`<small>${esc(hint)}</small>`:''}</span></label>`).join('')}</div>`).join('');
+  $('#notes').value=s._notes||'';
+}
+$('#checklist').addEventListener('change',e=>{const id=e.target.dataset.id;if(!id)return;const s=ST('ck:'+key())||{};s[id]=e.target.checked;SV('ck:'+key(),s)});
+$('#notes').addEventListener('input',e=>{const s=ST('ck:'+key())||{};s._notes=e.target.value;SV('ck:'+key(),s)});
+$('#clear').addEventListener('click',()=>{SV('ck:'+key(),{_notes:$('#notes').value});renderChecklist()});
+$('#copy').addEventListener('click',async()=>{
+  const s=ST('ck:'+key())||{};const open=[];CHECK.forEach(([,it])=>it.forEach(([id,t])=>{if(!s[id])open.push(t)}));
+  const c=cur||{};const L=[`LOAD CALC SITE PULL — ${c.match||c.addr||''}`,`Pulled ${c.when||''}`,
+    c.county?`County: ${c.county}${c.parcel?' · parcel '+c.parcel:''}`:'',
+    c.city!==undefined&&live?`Permits: ${c.city||'Unincorporated '+c.county+' County'}`:'',
+    c.fp?`Footprint: ${c.fp} sq ft (M, incl. attached garage) · stories est. ${c.st||'?'} (U) · front faces ${c.front} (M)`:'',
+    c.la?`Living area: ${c.la} sq ft (Zillow, M) · year built ${c.yb||'?'}`:'',
+    c.assessor?`Assessor: ${c.assessor}`:'',
+    c.permits&&c.permits.length?'Denver permits: '+c.permits.slice(0,5).map(p=>`${p.DATE_ISSUED?new Date(p.DATE_ISSUED).toLocaleDateString():''} ${p.CLASS}`).join('; '):'',
+    open.length?'Still to confirm: '+open.join('; '):'All Manual J inputs checked.',
+    $('#notes').value?'Notes: '+$('#notes').value:''].filter(Boolean);
+  try{await navigator.clipboard.writeText(L.join('\n'));$('#copied').textContent='Copied.'}catch(e){$('#copied').textContent='Copy blocked. Select the notes box text instead.'}
+});
+$('#f').addEventListener('submit',e=>{e.preventDefault();const v=$('#addr').value.trim();if(v.length<6){status('Type a full address.');return}SV('last',v);pull(v).catch(err=>status('Something failed: '+err.message))});
+initMap();renderChecklist();
+const last=ST('last');if(last)$('#addr').value=last;
+}
+</script>
+</body>
+</html>
