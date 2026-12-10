@@ -60,6 +60,7 @@ th{font-size:13px;color:var(--mute);font-weight:600}
 .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
 textarea{width:100%;min-height:90px;margin-top:10px}
 .muted{color:var(--mute);font-size:14px}
+.btnlink{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border-radius:6px;background:var(--red);color:#fff;font-weight:600;text-decoration:none}
 .hide{display:none!important}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
 </style>
@@ -272,7 +273,8 @@ async function permits(a){
       h+=`<h3 style="margin:18px 0 6px">Denver residential construction permits at this address</h3>`+(rows.length?`<div class="scroll"><table class="stack"><thead><tr><th>Issued</th><th>Permit</th><th>Type</th><th>Value</th><th>Contractor</th><th>Final</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${r.DATE_ISSUED?new Date(r.DATE_ISSUED).toLocaleDateString():''}</td><td>${esc(r.PERMIT_NUM)}</td><td>${esc(r.CLASS)}</td><td>${r.VALUATION?'$'+Math.round(r.VALUATION).toLocaleString():''}</td><td>${esc(r.CONTRACTOR_NAME)}</td><td>${r.FINAL_DATE?new Date(r.FINAL_DATE).toLocaleDateString():'Open'}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">None found for this street number and name. Check the portal for older and mechanical permits.</p>');
     }catch(e){h+='<p class="muted">Denver open data did not answer. Use the portal link.</p>'}
   }else h+='<p class="muted" style="margin-top:12px">Only Denver publishes permits as open data that this page can read. Everywhere else, open the portal and search the address (about a minute).</p>';
-  h+=`<div class="actions"><button class="go" type="button" id="askc">Copy permit request for Claude</button><span class="muted" id="askmsg" role="status">Paste it into any Claude chat (or the Claude side panel in Chrome). Claude searches the portal in your Chrome and returns every permit.</span></div>`;
+  const portal=off?off.url:fall;
+  h+=`<div class="actions"><a class="btnlink" id="openp" href="${esc(portal)}" target="_blank" rel="noopener">Copy address and open portal</a><button type="button" id="askc">Copy permit request for Claude</button><span class="muted" id="askmsg" role="status">On the portal, paste the address into its search box.</span></div>`;
   $('#permits').innerHTML=h;
   cur.office=off?off.url:fall;cur.label=label;
 }
@@ -329,7 +331,8 @@ $('#copy').addEventListener('click',async()=>{
     $('#notes').value?'Notes: '+$('#notes').value:''].filter(Boolean);
   try{await navigator.clipboard.writeText(L.join('\n'));$('#copied').textContent='Copied.'}catch(e){$('#copied').textContent='Copy blocked. Select the notes box text instead.'}
 });
-$('#permits').addEventListener('click',async e=>{if(e.target.id!=='askc'||!cur)return;
+$('#permits').addEventListener('click',async e=>{if(e.target.id==='openp'&&cur){const a=(cur.match||cur.addr).split(',')[0];try{await navigator.clipboard.writeText(a);$('#askmsg').textContent='Address copied: '+a+'. Paste it into the portal search.'}catch(err){}return}
+  if(e.target.id!=='askc'||!cur)return;
   const t=`Permit lookup: ${cur.match||cur.addr}\nIssued by: ${cur.label||'unknown'}${cur.parcel?'\nParcel: '+cur.parcel:''}\nPortal: ${cur.office||''}\nUse Chrome to search that portal by address. List every permit (date, number, type, description, contractor, status), newest first, mechanical/HVAC first. Say if none found.`;
   try{await navigator.clipboard.writeText(t);$('#askmsg').textContent='Copied. Paste it into a Claude chat or the Chrome side panel.'}catch(err){$('#askmsg').textContent='Copy blocked by the browser.'}});
 $('#f').addEventListener('submit',e=>{e.preventDefault();const v=$('#addr').value.trim();if(v.length<6){status('Type a full address.');return}SV('last',v);pull(v).catch(err=>status('Something failed: '+err.message))});
