@@ -274,7 +274,7 @@ async function permits(a){
     }catch(e){h+='<p class="muted">Denver open data did not answer. Use the portal link.</p>'}
   }else h+='<p class="muted" style="margin-top:12px">Only Denver publishes permits as open data that this page can read. Everywhere else, open the portal and search the address (about a minute).</p>';
   const portal=off?off.url:fall;
-  h+=`<div class="actions"><a class="btnlink" id="openp" href="${esc(portal)}" target="_blank" rel="noopener">Copy address and open portal</a><button type="button" id="askc">Copy permit request for Claude</button><span class="muted" id="askmsg" role="status">On the portal, paste the address into its search box.</span></div>`;
+  h+=`<div class="actions"><a class="btnlink" id="openp" href="${esc(portal)}" target="_blank" rel="noopener">Copy address and open portal</a><a class="btnlink" style="background:var(--ink);color:var(--bg)" id="askc" href="${esc('https://claude.ai/new?q='+encodeURIComponent(reqText(label,portal)))}" target="_blank" rel="noopener">Ask Claude about permits</a><span class="muted" id="askmsg" role="status">On the portal, paste the address into its search box.</span></div>`;
   $('#permits').innerHTML=h;
   cur.office=off?off.url:fall;cur.label=label;
 }
@@ -309,6 +309,7 @@ async function limitedMode(addr){
   status('Done with what this viewer allows.');
   renderChecklist();
 }
+function reqText(label,portal){const c=cur||{};return `Permit lookup: ${c.match||c.addr||''}\nIssued by: ${label||'unknown'}${c.parcel?'\nParcel: '+c.parcel:''}\nPortal: ${portal||''}\nSearch that portal by address. List every permit (date, number, type, description, contractor, status), newest first, mechanical/HVAC first. Say if none found or if you can't reach the results.`}
 function key(){return cur?cur.addr.toLowerCase().replace(/\s+/g,' ').trim():'none'}
 function renderChecklist(){
   const s=ST('ck:'+key())||{};
@@ -333,8 +334,8 @@ $('#copy').addEventListener('click',async()=>{
 });
 $('#permits').addEventListener('click',async e=>{if(e.target.id==='openp'&&cur){const a=(cur.match||cur.addr).split(',')[0];try{await navigator.clipboard.writeText(a);$('#askmsg').textContent='Address copied: '+a+'. Paste it into the portal search.'}catch(err){}return}
   if(e.target.id!=='askc'||!cur)return;
-  const t=`Permit lookup: ${cur.match||cur.addr}\nIssued by: ${cur.label||'unknown'}${cur.parcel?'\nParcel: '+cur.parcel:''}\nPortal: ${cur.office||''}\nUse Chrome to search that portal by address. List every permit (date, number, type, description, contractor, status), newest first, mechanical/HVAC first. Say if none found.`;
-  try{await navigator.clipboard.writeText(t);$('#askmsg').textContent='Copied. Paste it into a Claude chat or the Chrome side panel.'}catch(err){$('#askmsg').textContent='Copy blocked by the browser.'}});
+  const t=reqText(cur.label,cur.office);
+  try{await navigator.clipboard.writeText(t);$('#askmsg').textContent='Opening Claude. The request is also copied in case it doesn\'t fill in.'}catch(err){$('#askmsg').textContent='Copy blocked by the browser.'}});
 $('#f').addEventListener('submit',e=>{e.preventDefault();const v=$('#addr').value.trim();if(v.length<6){status('Type a full address.');return}SV('last',v);pull(v).catch(err=>status('Something failed: '+err.message))});
 initMap();renderChecklist();
 const last=ST('last');if(last)$('#addr').value=last;
