@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive">
 <title>Load Calc Site Pull</title>
 <meta name="claude:search" content="A one-box address lookup for HVAC load calculation prep. Paste an address and it pulls parcel lines, building footprints, size and orientation onto a satellite map, finds the permit office for that address, and lists the Manual J inputs still to measure on site. Styled like a steel control panel with a big map readout.">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
@@ -147,7 +148,7 @@ const COUNTY={
 const CHECK=[
   ['Design conditions',[
     ['wx','Weather station and outdoor design temps','Cool Calc sets these from the address. Confirm the station is the closest one.','High','auto'],
-    ['indoor','Indoor design temps','Heating 70°F, cooling 75°F at about 50% RH unless local code says otherwise.','High','site'],
+    ['indoor','Indoor design temps','','High','site'],
     ['orient','House orientation (which way the front faces)','Estimate shown above. Confirm with a phone compass.','','auto']]],
   ['Size and shape',[
     ['sqft','Conditioned square feet, by floor','Footprint estimate above includes an attached garage. Take assessor finished sq ft and measure.','','auto'],
@@ -159,7 +160,7 @@ const CHECK=[
     ['shade','Shading: overhangs, screens, trees, blinds','','','site'],
     ['sky','Skylights: size, type, which way they face','Zoom the map in on the roof first. Skylights show as small dark or glassy squares.','Medium','site']]],
   ['Envelope',[
-    ['ceil','Ceiling under attic: insulation R-value, roof color','Measure attic insulation depth.','High','site'],
+    ['ceil','Ceiling under attic: insulation R-value, roof color','','High','site'],
     ['walls','Walls: construction and insulation','Year built helps here (pre-1980 often little or none).','','site'],
     ['floors','Floors over garage or crawlspace','','','site'],
     ['doors','Exterior doors: count and type','','','site'],
