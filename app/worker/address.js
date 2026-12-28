@@ -33,12 +33,15 @@ export function normName(v) {
     .replace(/\s+/g, ' ').trim();
 }
 const normUnit = v => clean(v).replace(/^(?:APT|APARTMENT|UNIT|STE|SUITE|NO|#)\.?\s*#?\s*/, '').replace(/^#/, '').replace(/\s+/g, ' ').trim();
-const FRAC = { '1/2': '1/2', '½': '1/2', '.5': '1/2', '1/4': '1/4', '3/4': '3/4' };
+const FRAC = { '1/2': '1/2', '#1/2': '1/2', '½': '1/2', '.5': '1/2', '1/4': '1/4', '¼': '1/4', '3/4': '3/4', '¾': '3/4' };
 const normFrac = v => FRAC[clean(v)] || clean(v);
+const normBldg = v => clean(v).replace(/^(?:BUILDING|BLDG)\.?\s*#?\s*/, '').replace(/\s+/g, ' ').trim();
+/* What was typed, as one key: 12½ and 12 1/2 are the same words, and 12 isn't. */
+export const norm = s => String(s || '').replace(/½/g, ' 1/2 ').replace(/¼/g, ' 1/4 ').replace(/¾/g, ' 3/4 ').toUpperCase().replace(/[^A-Z0-9/#]+/g, ' ').trim();
 const cityName = v => clean(v).replace(/,?\s*CO\.?$/, '').replace(/^LONETREE$/, 'LONE TREE').replace(/^UNINC.*/, '').trim();
 
 export function parse(typed) {
-  let s = String(typed || '').replace(/[\u2018\u2019]/g, "'").replace(/½/g, ' 1/2').toUpperCase().replace(/\s+/g, ' ').trim();
+  let s = String(typed || '').replace(/[\u2018\u2019]/g, "'").replace(/½/g, ' 1/2').replace(/¼/g, ' 1/4').replace(/¾/g, ' 3/4').toUpperCase().replace(/\s+/g, ' ').trim();
   const out = { typed: String(typed || '').trim(), num: '', frac: '', pre: '', name: '', type: '', post: '', unit: '', city: '', zip: '' };
   s = s.replace(/,?\s*\b(?:USA|UNITED STATES)\.?$/, '').trim();
   let m = s.match(/(?:^|[\s,])(\d{5})(?:-?\d{4})?$/);
@@ -97,16 +100,19 @@ export function fromRow(a) {
   const name = normName([pre, preType === 'CR' ? 'CR' : preType, a.StreetName].filter(Boolean).join(' '));
   return {
     num: clean(a.AddrNum).replace(/^0+(?=\d)/, ''), frac: normFrac(a.NumSuf), pre: normDir(a.PreDir), name, type: normType(a.PostType), post: normDir(a.PostDir) || (clean(a.PostType).match(/^[A-Z]{2,}\s*([NSEW])$/) && !TYPE[clean(a.PostType)] ? clean(a.PostType).slice(-1) : ''),
-    unit: normUnit(a.Unit), building: clean(a.Building), city: cityName(a.PlaceName), zip: clean(a.Zipcode).slice(0, 5), county: clean(a.County),
+    unit: normUnit(a.Unit), building: normBldg(a.Building), city: cityName(a.PlaceName), zip: clean(a.Zipcode).slice(0, 5), county: clean(a.County),
     lon: a.Longitude, lat: a.Latitude,
   };
 }
 const nice = s => s.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()).replace(/(\d)(St|Nd|Rd|Th)\b/g, (_, d, t) => d + t.toLowerCase());
 export function label(r, unit = true) {
-  const line = [r.num, r.frac, r.pre, nice(r.name).replace(/^Cr /, 'County Rd ').replace(/^Hwy /, 'Hwy '), r.type && nice(r.type), r.post].filter(Boolean).join(' ') + (unit && r.unit ? (/^(?:RM|BLDG|LOT|TRLR|STE|FL)\b/.test(r.unit) ? ' ' : ' Unit ') + r.unit : '');
+  const line = [r.num, r.frac, r.pre, nice(r.name).replace(/^Cr /, 'County Rd ').replace(/^Hwy /, 'Hwy '), r.type && nice(r.type), r.post].filter(Boolean).join(' ') + (unit && r.building ? ' Bldg ' + r.building : '') + (unit && r.unit ? (/^(?:RM|BLDG|LOT|TRLR|STE|FL)\b/.test(r.unit) ? ' ' : ' Unit ') + r.unit : '');
   return line + ', ' + (r.city ? nice(r.city) : /^(?:DENVER|BROOMFIELD)$/i.test(r.county) ? nice(r.county) : nice(r.county) + ' County') + ', CO' + (r.zip ? ' ' + r.zip : '');
 }
 export const streetId = r => [r.num, r.frac, r.pre, r.name, r.type, r.post, r.county].join('|');
+const home = r => [r.building, r.unit].filter(Boolean).join('|'); // which door at that address
+/* Two towns in one county can both have a 15 Elm St. A row with no city counts as the only town listed for that address. */
+const places = R => new Set(R.map(r => { const id = streetId(r), towns = new Set(R.filter(x => x.city && streetId(x) === id).map(x => x.city)); return id + '|' + (r.city || (towns.size === 1 ? [...towns][0] : '')); }));
 
 function distance(a, b) {
   if (Math.abs(a.length - b.length) > 2) return 9;
@@ -158,19 +164,21 @@ export async function match(typed, { list, dirs }) {
     }
     if (seen.size > 1) reasons.push('direction');
   }
-  if (new Set(R.map(streetId)).size > 1) reasons.push('house');
+  if (places(R).size > 1) reasons.push('house');
+  R = [...R].sort((a, b) => !!b.city - !!a.city || !!b.zip - !!a.zip); // the fullest row speaks for the house
   if (reasons.length) {
     const all = houses(R), many = all.length > 12;
     return { ask: { why: reasons[0], say: many ? `${all.length} houses fit. Add the city or ZIP and pull again.` : askWords(reasons[0], p), options: many ? [] : all }, p };
   }
-  const units = [...new Set(R.map(r => r.unit).filter(Boolean))];
+  const units = [...new Set(R.map(r => r.unit).filter(Boolean))], doors = new Set(R.map(home).filter(Boolean));
   if (p.unit) {
     const u = R.filter(r => r.unit === p.unit);
+    if (new Set(u.map(home)).size > 1) return { ask: { why: 'unit', say: `More than one building here has a unit ${p.unit}. Which one?`, options: unitList(u) }, p };
     if (u.length) return { ok: u[0], unit: 'found', p };
     if (units.length) return { ask: { why: 'unit', say: `Unit ${p.unit} isn't on the state list for this address. Which one is it?`, options: unitList(R) }, p };
     return { ok: { ...R[0], unit: p.unit }, unit: 'typed', p };
   }
-  if (units.length) return { ask: { why: 'unit', say: 'This address has more than one unit. Which one?', options: unitList(R) }, p };
+  if (units.length || doors.size > 1) return { ask: { why: 'unit', say: 'This address has more than one unit. Which one?', options: unitList(R) }, p };
   return { ok: R[0], unit: 'none', p };
 }
 const askWords = (w, p) => ({
@@ -178,26 +186,54 @@ const askWords = (w, p) => ({
   direction: p.pre || p.post ? 'That N, S, E or W isn\'t on the state list at this number. Is it one of these?' : 'This street has more than one direction, and a neighbor\'s house could have the same number. Which one?',
   house: 'More than one house fits. Which one?',
 }[w]);
-function houses(R) { const m = new Map(); for (const r of R) if (!m.has(streetId(r) + r.city)) m.set(streetId(r) + r.city, { label: label({ ...r, unit: '' }), pick: pickOf({ ...r, unit: '' }) }); return [...m.values()]; }
+function houses(R) { const m = new Map(); for (const r of R) if (!m.has(streetId(r) + r.city)) m.set(streetId(r) + r.city, { label: label(r, false), pick: pickOf({ ...r, unit: '', building: '' }) }); return [...m.values()]; }
 // Units, plus the whole building when the list has the address by itself too.
-function unitList(R) { const bare = R.find(r => !r.unit); return unitsOnly(R.filter(r => r.unit)).concat(bare ? [{ label: 'The whole building', pick: { ...pickOf(bare), whole: true } }] : []); }
-function unitsOnly(R) { const m = new Map(); for (const r of R) if (!m.has(r.unit)) m.set(r.unit, { label: label(r), pick: pickOf(r) }); return [...m.values()]; }
-const pickOf = r => ({ num: r.num, frac: r.frac, pre: r.pre, name: r.name, type: r.type, post: r.post, unit: r.unit, city: r.city, county: r.county, lon: r.lon, lat: r.lat });
+function unitList(R) { const bare = R.find(r => !home(r)); return unitsOnly(R.filter(home)).concat(bare ? [{ label: 'The whole building', pick: { ...pickOf(bare), whole: true } }] : []); }
+function unitsOnly(R) { const m = new Map(); for (const r of R) if (!m.has(home(r))) m.set(home(r), { label: label(r), pick: pickOf(r) }); return [...m.values()]; }
+const pickOf = r => ({ num: r.num, frac: r.frac, pre: r.pre, name: r.name, type: r.type, post: r.post, unit: r.unit, building: r.building, city: r.city, county: r.county, lon: r.lon, lat: r.lat });
 
 /* A tapped option is looked up again on the state list, so the page can't invent a house. */
 export async function matchPick(k, { list }) {
   const rows = (await list(`AddrNum='${sql(String(k.num))}' AND StreetName LIKE '%${sql(core(String(k.name)))}%'`)).map(fromRow)
     .filter(r => ['num', 'frac', 'pre', 'name', 'type', 'post', 'county', 'city'].every(f => (r[f] || '') === (k[f] || '')));
   if (!rows.length) return { missing: true, say: 'Couldn\'t confirm this house on the state address list.' };
-  if (k.unit) { const u = rows.find(r => r.unit === k.unit); return u ? { ok: u, unit: 'found' } : { missing: true, say: 'Couldn\'t confirm that unit.' }; }
-  if (rows.some(r => r.unit)) {
-    const bare = rows.find(r => !r.unit);
+  if (k.typedUnit && !rows.some(r => r.unit)) return { ok: { ...rows[0], unit: String(k.unit).slice(0, 20) }, unit: 'typed' };
+  if (k.unit || k.building) { const u = rows.find(r => r.unit === (k.unit || '') && r.building === (k.building || '')); return u ? { ok: u, unit: 'found' } : { missing: true, say: 'Couldn\'t confirm that unit.' }; }
+  if (rows.some(r => r.unit) || new Set(rows.map(home).filter(Boolean)).size > 1) {
+    const bare = rows.find(r => !home(r));
     if (k.whole && bare) return { ok: bare, unit: 'whole' };
     return { ask: { why: 'unit', say: 'This address has more than one unit. Which one?', options: unitList(rows) } };
   }
   return { ok: rows[0], unit: 'none' };
 }
-/* Does a county's own address line name this same house? */
+/* Does a county's own address line name this same house? A half number or a unit only the record has makes it another house. */
 export function sameHouse(h, s, needUnit = true) {
-  return h.num === String(+s.num || '') && h.name === normName(s.name) && (h.pre || h.post) === (normDir(s.pre) || normDir(s.post)) && (!h.type || !normType(s.type) || h.type === normType(s.type)) && (!needUnit || (h.unit || '') === normUnit(s.unit));
+  const half = FRAC[clean(s.unit)] || normFrac(s.frac), unit = FRAC[clean(s.unit)] ? '' : normUnit(s.unit);
+  return h.num === String(+s.num || '') && (h.frac || '') === half && h.name === normName(s.name) && (h.pre || h.post) === (normDir(s.pre) || normDir(s.post)) && (!h.type || !normType(s.type) || h.type === normType(s.type)) && (!needUnit || (h.unit || '') === unit);
 }
+/* Reads a lot's one-line address: "100 E MAPLE CT UNIT B" or "100 E MAPLE CT B". Null when it isn't an address. */
+export function readLine(v) {
+  const m = clean(v).replace(/[.,]/g, ' ').replace(/\s+/g, ' ').trim().match(/^0*(\d+)(?:\s+(1\/2|1\/4|3\/4))?\s+(.+)$/); if (!m) return null;
+  let w = m[3], unit = ''; const u = w.match(/\s(?:(?:UNIT|APT|STE|SUITE)\s*#?|#)\s*([A-Z0-9/-]+)$/); if (u) { unit = u[1]; w = w.slice(0, u.index); }
+  w = w.split(' '); const out = { num: m[1], frac: m[2] || '', pre: '', post: '', type: '', unit: '' };
+  if (w.length > 1 && DIR[w[0]] && !(w.length === 2 && TYPE[w[1]] && w[0].length > 2)) out.pre = DIR[w.shift()];
+  if (/^(?:CR|HWY) \d/.test(normName(w.join(' ')).trim())) return { ...out, name: normName(w.join(' ')), unit: normUnit(unit) }; // "COUNTY RD 82E" is all name
+  if (w.length > 2 && DIR[w[w.length - 1]] && w[w.length - 1].length > 2 && TYPE[w[w.length - 2]]) out.post = DIR[w.pop()];
+  const end = () => { const t = w.length > 1 && TYPE[w[w.length - 1]]; if (t) { out.type = t; w.pop(); } return !!t; };
+  if (!end() && w.length > 2 && /^(?:\d[A-Z0-9-]*|[A-Z]|[A-Z]-?\d+)$/.test(w[w.length - 1])) { // something after the street type: a direction or a unit
+    const last = w[w.length - 1]; let i = w.length - 1; if (TYPE[w[i - 1]] && i > 1) { w.pop(); if (DIR[last]) out.maybe = last; else unit ||= last; end(); }
+  }
+  return { ...out, name: normName(w.join(' ')), unit: normUnit(unit) };
+}
+/* true: the lot is this house. false: it's another one. null: the lot has no address to compare. */
+export function sameLot(h, v) {
+  const s = readLine(v); if (!s) return null;
+  if (s.num !== h.num || s.frac !== (h.frac || '') || (s.name !== h.name && s.name !== normName(h.name + ' ' + h.type))) return false;
+  if (s.type && h.type && s.type !== h.type) return false;
+  const mine = h.pre || h.post, its = s.pre || s.post;
+  if (its ? its !== mine : mine && s.maybe !== mine) return false;
+  const unit = s.unit || (s.maybe && s.maybe !== h.post ? s.maybe : '');
+  if (unit && unit !== (h.unit || '')) return false;
+  return true;
+}
+export const lotUnit = v => { const s = readLine(v); return s ? s.unit || s.maybe || '' : ''; };

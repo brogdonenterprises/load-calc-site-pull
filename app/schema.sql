@@ -13,7 +13,7 @@ CREATE INDEX IF NOT EXISTS search_house ON search (house);
 CREATE INDEX IF NOT EXISTS search_norm ON search (norm);
 -- Gate codes sit apart so a backup can't pick them up.
 CREATE TABLE IF NOT EXISTS gate (house TEXT PRIMARY KEY, v TEXT NOT NULL, ver INTEGER NOT NULL, erase_at INTEGER NOT NULL);
--- What was erased: the record number and nothing about the house.
-CREATE TABLE IF NOT EXISTS gone (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
+-- What was erased: the record number and nothing about the house. into_id: it wasn't erased, it was joined to that record.
+CREATE TABLE IF NOT EXISTS gone (id TEXT PRIMARY KEY, at INTEGER NOT NULL, into_id TEXT);
 CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, event TEXT NOT NULL, house TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);

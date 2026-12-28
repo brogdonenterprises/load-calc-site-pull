@@ -51,16 +51,16 @@ export const dump = async S => { const o = {}; for (const t of ['house', 'field'
 /* A pretend Google: Drive folder, email, settings and web calls that land on the test server. */
 export function google(ctx, S, G = {}) {
   G.files ??= []; G.mail ??= []; G.props ??= { APP: 'https://app.example', READ_KEY: BACKUP, REPORT_KEY: REPORT, EMAIL: 'owner@example.com' }; G.now ??= 0; let n = 0;
-  const file = f => ({ getName: () => f.name, setName: x => { f.name = x; }, getId: () => f.id, setTrashed: () => { G.files.splice(G.files.indexOf(f), 1); }, setContent: t => { f.body = t; }, getBlob: () => ({ getDataAsString: () => f.body }) });
+  const file = f => ({ getName: () => f.name, setName: x => { f.name = x; }, getId: () => f.id, setTrashed: () => { G.files.splice(G.files.indexOf(f), 1); (G.trash ??= []).push(f); }, setContent: t => { f.body = t; }, getBlob: () => ({ getDataAsString: () => f.body }) });
   const iter = L => { let i = 0; L = [...L]; return { hasNext: () => i < L.length, next: () => file(L[i++]) }; };
-  const folder = { createFile: (name, body) => { const f = { id: 'f' + n++, name, body }; G.files.push(f); return file(f); }, getFiles: () => iter(G.files), getFilesByName: x => iter(G.files.filter(f => f.name === x)) };
+  const folder = { getId: () => 'folder1', isTrashed: () => !!G.binned, getSharingAccess: () => (G.open ? 'ANYONE' : 'P'), getEditors: () => G.people || [], getViewers: () => [], createFile: (name, body) => { if (G.full) throw new Error('Drive is full'); const f = { id: 'f' + n++, name, body: G.garble ? body.slice(0, 50) : body }; G.files.push(f); return file(f); }, getFiles: () => iter(G.files), getFilesByName: x => iter(G.files.filter(f => f.name === x)) };
   // The script's calls are written as if they wait, so answers are fetched ahead of each run.
   return { G, async run({ block, feed } = {}) {
     const at = Date.now() + G.now * DAY; class D extends Date { constructor(...a) { super(...(a.length ? a : [at])); } static now() { return at; } }
-    const posts = [], P = G.props, ex = await S.call('/backup/export?log=' + (P.LOG_AT || 0), { as: '', headers: { authorization: 'Bearer ' + P.READ_KEY } });
+    const posts = [], P = G.props, ask = n => S.call('/backup/export?log=' + n, { as: '', headers: { authorization: 'Bearer ' + P.READ_KEY } }), ahead = { 0: await ask(0) }; if (P.LOG_AT) ahead[P.LOG_AT] = await ask(P.LOG_AT);
     const box = { console, Date: D, JSON, Number, String, Array, Error, PropertiesService: { getScriptProperties: () => ({ getProperty: k => P[k] ?? null, setProperty: (k, v) => { P[k] = v; }, deleteProperty: k => { delete P[k]; } }) },
-      UrlFetchApp: { fetch: (u, o) => (u.includes('/export') ? { getResponseCode: () => ex.status, getContentText: () => (feed ? feed(ex.t) : ex.t) } : (posts.push(o), { getResponseCode: () => 200 })) },
-      DriveApp: { getFoldersByName: () => ({ hasNext: () => true, next: () => folder }), createFolder: () => folder }, Utilities: { formatDate: (d, z, f) => new Date(d).toISOString().slice(0, f.length) },
+      UrlFetchApp: { fetch: (u, o) => (u.includes('/export') ? (ex => ({ getResponseCode: () => ex.status, getContentText: () => (feed ? feed(ex.t) : ex.t) }))(ahead[u.split('log=')[1]]) : (posts.push(o), { getResponseCode: () => 200 })) },
+      DriveApp: { Access: { PRIVATE: 'P' }, getFolderById: id => { if (id !== 'folder1') throw new Error('no folder'); return folder; }, createFolder: () => folder }, Drive: { Files: { remove: id => { G.files.splice(G.files.findIndex(f => f.id === id), 1); } } }, Utilities: { formatDate: (d, z, f) => new Date(d).toISOString().slice(0, f.length) },
       MailApp: { sendEmail: (to, subject, body) => { if (block) throw new Error('email blocked'); G.mail.push({ to, subject, body }); } } };
     vm.createContext(box); vm.runInContext(ctx.load('gas/backup.gs') + '\ncollect();', box);
     for (const o of posts) { const r = await S.call('/backup/report', { method: 'POST', as: '', headers: { authorization: o.headers.Authorization }, body: JSON.parse(o.payload) }); must(r.status === 200, 'report refused'); }

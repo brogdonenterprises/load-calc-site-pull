@@ -4,7 +4,9 @@ import { pathToFileURL } from 'node:url';
 const KEY = [
   ['a private key', /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/], ['a Google key', /AIza[0-9A-Za-z_-]{35}/], ['an Amazon key', /AKIA[0-9A-Z]{16}/], ['a GitHub key', /gh[pousr]_[0-9A-Za-z]{30,}|github_pat_[0-9A-Za-z_]{40,}/],
   ['an AI key', /sk-[A-Za-z0-9_-]{24,}/], ['an Esri key', /AAPK[0-9A-Za-z_-]{40,}/], ['a sign-in pass', /eyJ[\w-]{15,}\.eyJ[\w-]{15,}\.[\w-]{15,}/],
-  ['a named secret', /(?:api[_-]?key|secret|token|passw(?:or)?d|backup_key|report_key|read_key)["']?\s*[:=]\s*["'][^"'\s$]{16,}["']/i],
+  ['a named secret', /(?:api[_-]?key|secret|token|passw(?:or)?d|backup_key|report_key|read_key)["']?\s*[:=]\s*["'][^"'\s$]{12,}["']/i],
+  ['a named secret with no quotes', /(?:^|[\s;])(?:export\s+)?[A-Z0-9_]*(?:API_?KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|READ_KEY|REPORT_KEY|BACKUP_KEY)[A-Z0-9_]*\s*=\s*[^"'\s$<(]{16,}\s*$/], ['a sign-in header', /Bearer\s+[A-Za-z0-9_.~+/-]{20,}/],
+  ['a key', /["']?\b(?:key|auth|authorization)["']?\s*:\s*["'](?=[^"']*\d)(?=[^"']*[A-Za-z])[A-Za-z0-9_.+/-]{24,}["']/i], ['a Cloudflare key', /\bv1\.0-[0-9a-f]{24}-[0-9a-f]{100,}|\bcf(?:ut|at|k)_[A-Za-z0-9]{30,}/],
 ];
 const FAKE = /for-tests-only/; // the made-up keys in test/ say so
 export function scan(dir) {

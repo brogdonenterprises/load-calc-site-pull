@@ -1,5 +1,5 @@
 // Lets the app open with no signal. Only the app's own files are kept here, never a house.
-const NAME = 'lc-shell-1';
+const NAME = 'lc-shell-2';
 const FILES = ['/', '/app.js', '/lists.js', '/style.css', '/icon.png', '/manifest.webmanifest', '/vendor/leaflet.js', '/vendor/leaflet.css'];
 self.addEventListener('install', e => e.waitUntil(caches.open(NAME).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== NAME).map(x => caches.delete(x)))).then(() => self.clients.claim())));

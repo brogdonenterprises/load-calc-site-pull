@@ -1,6 +1,7 @@
 // Everything the catalog database does. Times come from now(), which only the test copy can move.
 const DAY = 86400e3;
-export const KEEP = 3 * 365.25 * DAY, WARN = 30 * DAY, GATE = 14 * DAY;
+export const KEEP = 1096 * DAY, // 3 years, counting a leap day, so it's never early
+  WARN = 30 * DAY, GATE = 14 * DAY;
 
 export async function now(env) {
   if (env.TEST !== '1') return Date.now();
@@ -23,13 +24,16 @@ export async function touch(env, hid, t) {
   await env.DB.prepare('UPDATE house SET opened=?, warned=NULL WHERE id=?').bind(t, hid).run();
 }
 export const byId = (env, hid) => env.DB.prepare('SELECT * FROM house WHERE id=?').bind(hid).first();
-export const wasErased = async (env, hid) => !!(await env.DB.prepare('SELECT 1 FROM gone WHERE id=?').bind(hid).first());
+export const goneRow = (env, hid) => env.DB.prepare('SELECT id, into_id FROM gone WHERE id=?').bind(hid).first();
+/* A random name for this database, so the backup script can tell a restored one from the old one. */
+export async function dbName(env) { await env.DB.prepare("INSERT OR IGNORE INTO meta (k,v) VALUES ('db',?)").bind(id()).run(); return meta(env, 'db'); }
 
 /* Finds or makes the record for a key. Two requests at once still end with one record. */
-export async function ensure(env, { key, status, label, match, street = '' }, t) {
+export async function ensure(env, { key, status, label, match, street = '' }, t) { // an answer to a search never turns a saved house back into a search
   await env.DB.batch([
     env.DB.prepare('INSERT INTO house (id,key,status,label,match,created,opened,street) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(key) DO NOTHING').bind(id(), key, status, label, match ? JSON.stringify(match) : null, t, t, street),
-    env.DB.prepare('UPDATE house SET status=?, label=?, match=COALESCE(?,match), opened=?, warned=NULL WHERE key=?').bind(status, label, match ? JSON.stringify(match) : null, t, key),
+    env.DB.prepare("UPDATE house SET status=?1, label=?2, match=COALESCE(?3,match) WHERE key=?5 AND ?4>0 AND (?1 IN ('found','unconfirmed') OR status NOT IN ('found','unconfirmed','old'))").bind(status, label, match ? JSON.stringify(match) : null, t, key),
+    env.DB.prepare('UPDATE house SET opened=?, warned=NULL WHERE key=?').bind(t, key),
   ]);
   return env.DB.prepare('SELECT * FROM house WHERE key=?').bind(key).first();
 }
@@ -44,7 +48,7 @@ export async function full(env, hid, t) {
     env.DB.prepare('SELECT v,ver,erase_at FROM gate WHERE house=? AND erase_at>?').bind(hid, t),
   ]);
   return {
-    id: h.id, status: h.status, label: h.label, match: h.match ? JSON.parse(h.match) : null, created: h.created, opened: h.opened, hold: !!h.hold, imported: !!h.imported, warned: h.warned,
+    id: h.id, now: t, status: h.status, label: h.label, match: h.match ? JSON.parse(h.match) : null, created: h.created, opened: h.opened, hold: !!h.hold, imported: !!h.imported, warned: h.warned,
     dates: dates(h, t), fields: Object.fromEntries(f.results.map(r => [r.path, { v: JSON.parse(r.v), ver: r.ver }])),
     pulls: p.results.map(r => ({ at: r.at, facts: JSON.parse(r.facts) })), searches: s.results,
     gate: g.results[0] ? { v: g.results[0].v, ver: g.results[0].ver, eraseAt: g.results[0].erase_at } : null,
@@ -53,14 +57,15 @@ export async function full(env, hid, t) {
 
 const PATH = /^(?:notes|ck\.[a-z]{1,12}|t\.[a-z]{1,12}|m\.[a-z0-9.]{1,40}|b\.use)$/;
 /* Saves changes one box at a time. A box somebody else changed first isn't overwritten: both versions go back. */
+export const LONG = 200000;
+const fits = c => JSON.stringify(c.v ?? null).length <= (c.path === 'notes' ? LONG : 20000);
 export async function save(env, hid, changes, t) {
-  const good = changes.filter(c => PATH.test(c.path) && JSON.stringify(c.v ?? null).length <= 20000);
-  if (good.length !== changes.length) return { bad: true };
+  const good = changes.filter(c => PATH.test(c.path) && fits(c)), refused = changes.filter(c => !good.includes(c)).map(c => String(c.path));
   const run = [];
   for (const c of good) {
     const v = JSON.stringify(c.v ?? null), ver = Number.isInteger(c.ver) ? c.ver : 0;
     run.push(env.DB.prepare('INSERT INTO field (house,path,v,ver,at) SELECT ?1,?2,?3,1,?4 WHERE ?5=0 AND EXISTS (SELECT 1 FROM house WHERE id=?1) ON CONFLICT(house,path) DO NOTHING').bind(hid, c.path, v, t, ver));
-    run.push(env.DB.prepare('UPDATE field SET v=?3, ver=ver+1, at=?4 WHERE house=?1 AND path=?2 AND ver=?5 AND v<>?3').bind(hid, c.path, v, t, ver));
+    run.push(env.DB.prepare('UPDATE field SET v=?3, ver=ver+1, at=?4 WHERE house=?1 AND path=?2 AND (ver=?5 OR v IN (SELECT value FROM json_each(?6))) AND v<>?3').bind(hid, c.path, v, t, ver, JSON.stringify((Array.isArray(c.sent) ? c.sent : []).slice(-3).map(x => JSON.stringify(x ?? null))))); // sent: what this same device sent before without hearing back
   }
   if (run.length) await env.DB.batch(run);
   const rows = (await env.DB.prepare('SELECT path,v,ver FROM field WHERE house=?').bind(hid).all()).results;
@@ -71,7 +76,7 @@ export async function save(env, hid, changes, t) {
     if (r.v !== JSON.stringify(c.v ?? null)) clashes.push({ path: c.path, mine: c.v ?? null, theirs: JSON.parse(r.v), ver: r.ver });
   }
   await touch(env, hid, t);
-  return { fields, clashes };
+  return { fields, clashes, refused };
 }
 
 /* Erase statements for one house. "AND hold=0" is inside each one, so a Hold set a moment earlier still wins. */
@@ -90,36 +95,43 @@ export async function erase(env, hid, t, why = 'erased') {
   return !(await byId(env, hid));
 }
 export async function eraseAll(env, t) {
-  const ids = (await env.DB.prepare('SELECT id FROM house WHERE hold=0').all()).results.map(r => r.id);
-  for (let i = 0; i < ids.length; i += 10) await env.DB.batch(ids.slice(i, i + 10).flatMap(x => eraseSql(env, x, t, 'erased by Delete all')));
-  return { erased: ids.length, held: (await env.DB.prepare('SELECT id,label FROM house WHERE hold=1').all()).results };
+  const n = (await env.DB.prepare('SELECT COUNT(*) n FROM house WHERE hold=0').first()).n;
+  await env.DB.batch([ // one batch, so it's all or nothing
+    env.DB.prepare('INSERT OR IGNORE INTO gone (id,at) SELECT id,? FROM house WHERE hold=0').bind(t),
+    env.DB.prepare("INSERT INTO log (at,event,house) SELECT ?,'erased by Delete all',id FROM house WHERE hold=0").bind(t),
+    ...['field', 'pull', 'search', 'gate'].map(x => env.DB.prepare(`DELETE FROM ${x} WHERE house IN (SELECT id FROM house WHERE hold=0)`)),
+    env.DB.prepare('DELETE FROM house WHERE hold=0'),
+  ]);
+  return { erased: n, held: (await env.DB.prepare('SELECT id,label FROM house WHERE hold=1').all()).results };
 }
 /* The daily job. Uses the server's clock, never a device's. */
-export async function daily(env, t) {
-  const rows = (await env.DB.prepare('SELECT * FROM house WHERE hold=0 AND warned IS NOT NULL').all()).results.filter(h => { const d = dates(h, t).due; return d && t >= d; });
-  for (const h of rows) await env.DB.batch(eraseSql(env, h.id, t, 'erased after 3 years', 'AND warned=?2 AND opened=?3', [h.warned, h.opened]));
-  await env.DB.batch([
-    env.DB.prepare('DELETE FROM gate WHERE erase_at<=?').bind(t),
-    env.DB.prepare('DELETE FROM log WHERE at<?').bind(t - 366 * DAY),
-    log(env, t, 'daily check ran'), setMeta(env, 'daily', t),
-  ]);
-  return rows.length;
+export async function daily(env, t, off = false) {
+  // Gate codes go first and by themselves, so nothing else can hold them up. This runs even while the app is off.
+  await env.DB.prepare('DELETE FROM gate WHERE erase_at<=?').bind(t).run();
+  if (off) return 0;
+  // A few at a time: the free plan allows only so many database steps in one run. The rest go tomorrow.
+  const rows = (await env.DB.prepare('SELECT * FROM house WHERE hold=0 AND warned IS NOT NULL').all()).results.filter(h => { const d = dates(h, t).due; return d && t >= d; }).slice(0, 4);
+  let bad = 0;
+  for (const h of rows) try { await env.DB.batch(eraseSql(env, h.id, t, 'erased after 3 years', 'AND warned=?2 AND opened=?3', [h.warned, h.opened])); } catch { bad++; } // one bad record doesn't stop the others
+  await env.DB.batch([env.DB.prepare('DELETE FROM log WHERE at<?').bind(t - 366 * DAY), log(env, t, bad ? `daily check: ${bad} could not be erased` : 'daily check ran'), ...(bad ? [] : [setMeta(env, 'daily', t)])]);
+  return rows.length - bad;
 }
-/* A record saved before the house was confirmed becomes that house, with its notes. If the house already has notes of its own, both records stay. */
+/* A record saved before the house was confirmed becomes that house, with its notes, gate code and Hold. If the house already has any of its own, both records stay. */
 export async function become(env, hid, house, t) {
   const old = await byId(env, hid);
   if (!old || old.id === house.id || !['old', 'unconfirmed'].includes(old.status)) return false;
-  const n = async x => (await env.DB.prepare('SELECT COUNT(*) n FROM field WHERE house=?').bind(x).first()).n;
-  if (await n(house.id)) return false;
+  const none = "NOT EXISTS (SELECT 1 FROM field WHERE house=?1) AND NOT EXISTS (SELECT 1 FROM gate WHERE house=?1) AND NOT EXISTS (SELECT 1 FROM gone WHERE id=?2)";
+  // The list of joined records is written first and only if the house is empty. Every other step looks for that entry, so two taps at once can't mix notes.
+  const done = 'EXISTS (SELECT 1 FROM gone WHERE id=?2 AND into_id=?1)', ok = `${done} AND EXISTS (SELECT 1 FROM house WHERE id=?2)`;
   await env.DB.batch([
-    ...['field', 'gate'].map(x => env.DB.prepare(`UPDATE OR IGNORE ${x} SET house=?1 WHERE house=?2`).bind(house.id, hid)),
-    env.DB.prepare('UPDATE search SET house=?1 WHERE house=?2').bind(house.id, hid),
-    env.DB.prepare('DELETE FROM house WHERE id=?').bind(hid),
-    env.DB.prepare('INSERT OR IGNORE INTO gone (id,at) VALUES (?,?)').bind(hid, t),
-    env.DB.prepare('UPDATE house SET oldkey=?, hold=MAX(hold,?), imported=? WHERE id=?').bind(old.oldkey, old.hold, old.imported, house.id),
+    env.DB.prepare(`INSERT INTO gone (id,at,into_id) SELECT ?2,${+t},?1 WHERE ${none}`).bind(house.id, hid),
+    ...['field', 'gate', 'search'].map(x => env.DB.prepare(`UPDATE ${x} SET house=?1 WHERE house=?2 AND ${ok}`).bind(house.id, hid)),
+    env.DB.prepare(`UPDATE house SET hold=MAX(hold,?3), imported=MAX(imported,?4) WHERE id=?1 AND ${ok}`).bind(house.id, hid, old.hold, old.imported),
+    env.DB.prepare(`DELETE FROM house WHERE id=?2 AND ${done}`).bind(house.id, hid),
+    env.DB.prepare(`UPDATE house SET oldkey=?3 WHERE id=?1 AND ?3 IS NOT NULL AND ${done}`).bind(house.id, hid, old.oldkey),
     log(env, t, 'joined to the confirmed house', house.id),
   ]);
-  return true;
+  return !(await byId(env, hid));
 }
 export async function drop(env, hid, t) { // an unanswered search that became a real house: nothing typed is lost because it has no boxes
   const h = await byId(env, hid);

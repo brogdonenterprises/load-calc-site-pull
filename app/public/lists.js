@@ -1,7 +1,7 @@
 // The checklist, the boxes and the permit offices.
 export const CHECK = [
   ['Design conditions', [
-    ['wx', 'Weather station and outdoor design temps', 'Cool Calc sets these from the address. Confirm the station is the closest one.', 1],
+    ['wx', 'Weather station and outdoor design temps', 'Cool Calc sets these from the address. Check that its distance and elevation fit the house.', 1],
     ['indoor', 'Indoor design temps', '', 1],
     ['orient', 'Which way the front faces', 'The app only guesses. Use a compass.']]],
   ['Size and shape', [
@@ -9,23 +9,26 @@ export const CHECK = [
     ['stories', 'Stories and ceiling heights', 'Note vaulted rooms and split levels.'],
     ['bsmt', 'Basement or crawlspace, finished or not', 'Below-grade wall area and insulation.']]],
   ['Glass', [
-    ['win', 'Window and glass door area, by side of house', 'Biggest single input after design temps.', 1],
+    ['win', 'Window and glass door area, by side of house', '', 1],
     ['winu', 'Window type (U-value, SHGC), frames, panes', 'Look for the NFRC label or count panes. Note low-E.', 1],
     ['shade', 'Shading: overhangs, screens, trees, blinds', ''],
     ['sky', 'Skylights: size, type, which way they face', 'The satellite photo may be too blurry to show them. Look from inside.', 1]]],
   ['Walls, ceilings and floors', [
-    ['ceil', 'Ceiling under attic: insulation R-value, roof color', '', 1],
+    ['ceil', 'Ceiling under attic: insulation R-value, roof color', '', 1, 'This app can\'t tell you an attic is safe to go in.'],
     ['walls', 'Walls: construction and insulation', ''],
     ['floors', 'Floors over garage or crawlspace', ''],
     ['doors', 'Exterior doors: count and type', ''],
-    ['infil', 'Air tightness (tight to loose, or blower door CFM50)', '', 1],
+    ['infil', 'Air tightness (tight to loose, or blower door CFM50)', '', 1, 'A blower door test can pull furnace or water heater fumes into the house. This app doesn\'t cover how to run one.'],
     ['fire', 'Fireplaces: count, wood or gas, damper or sealed glass', 'Not in public records.']]],
   ['Systems and people', [
-    ['ducts', 'Duct location, insulation and leakage', 'Attic and garage ducts add a lot of load.', 1],
-    ['vent', 'Mechanical ventilation (continuous fans, ERV/HRV)', 'Bath and kitchen fans that run only now and then don\'t count.', 1],
-    ['occ', 'Occupants (bedrooms + 1) and appliances', ''],
+    ['ducts', 'Duct location, insulation and leakage', 'Note which ones run through an attic, garage or crawlspace.', 1, 'This app can\'t tell you an attic or crawlspace is safe to go in.'],
+    ['vent', 'Mechanical ventilation (continuous fans, ERV/HRV)', 'Note each fan and how often it runs.', 1],
+    ['occ', 'Occupants and appliances', 'Manual J\'s usual count is bedrooms + 1.'],
     ['extra', 'Unusual loads: hot tub, sunroom, big electronics', '']]],
 ];
+// Nothing here has passed a safety check, so each one says so on the screen and in the copy.
+export const STOP = 'Not safety-checked. Don\'t use.';
+export const SAFE = [['Attic', 'Heat, wiring, falls and old insulation can hurt you. This app can\'t tell you an attic is safe to enter.'], ['Altitude', 'Furnaces lose heat output at altitude. Use the manual for the exact model. This app gives no number.'], ['Blower door', 'The test can pull furnace or water heater fumes into the house. This app doesn\'t cover how to run one.']];
 // Boxes under each fact, for what you find yourself.
 export const TYPE = { year: 'Year built', size: 'Square feet', basement: 'Basement', stories: 'Stories', beds: 'Bedrooms', baths: 'Baths', front: 'Front faces' };
 export const EXTRA = { heat: 'Heating and cooling type', glass: 'Windows', fire: 'Fireplaces', sky: 'Skylights' };
@@ -34,7 +37,7 @@ export const SIDES = [['N', 'North'], ['NE', 'Northeast'], ['E', 'East'], ['SE',
 export const SIDE = [['win', 'Windows', 'sq ft', 0, 600], ['gd', 'Glass doors', 'sq ft', 0, 400], ['wall', 'Wall length', 'ft', 1, 300], ['over', 'Overhang', 'in', 0, 240]];
 export const WHOLE = [
   ['Floors', [['a1', 'Main floor area', 'sq ft', 50, 15000], ['h1', 'Main floor ceiling', 'ft', 6, 40], ['a2', 'Upper floor area', 'sq ft', 0, 15000], ['h2', 'Upper floor ceiling', 'ft', 6, 40], ['a0', 'Basement area', 'sq ft', 0, 15000], ['h0', 'Basement ceiling', 'ft', 5, 40]]],
-  ['Insulation and openings', [['rc', 'Attic insulation', 'R', 0, 100], ['rw', 'Wall insulation', 'R', 0, 60], ['rf', 'Floor insulation', 'R', 0, 60], ['rd', 'Duct insulation', 'R', 0, 20], ['sk', 'Skylights', 'sq ft', 0, 300], ['dr', 'Exterior doors', 'count', 0, 20], ['cfm', 'Blower door', 'CFM50', 100, 15000]]],
+  ['Insulation and openings', [['rc', 'Attic insulation', 'R', 0, 100, 'This app can\'t tell you an attic is safe to go in.'], ['rw', 'Wall insulation', 'R', 0, 60], ['rf', 'Floor insulation', 'R', 0, 60], ['rd', 'Duct insulation', 'R', 0, 20], ['sk', 'Skylights', 'sq ft', 0, 300], ['dr', 'Exterior doors', 'count', 0, 20], ['cfm', 'Blower door', 'CFM50', 100, 15000, 'The test can pull furnace or water heater fumes into the house.']]],
   ['Design', [['deg', 'Front, by compass', 'degrees', 0, 360], ['ts', 'Summer indoor temp', '°F', 60, 85], ['tw', 'Winter indoor temp', '°F', 55, 80], ['pp', 'People', 'count', 0, 30]]],
 ];
 // Permit offices. Each page was opened Dec 28, 2026. "search" means its own page says you can search permits there.

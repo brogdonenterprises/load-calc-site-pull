@@ -1,6 +1,6 @@
 // Pulls facts for one matched house. Every part answers "ok", "none" (looked, nothing there) or "failed" (couldn't load).
 // Nothing here ever asks a county for an owner's name or mailing address: outFields lists are spelled out.
-import { sameHouse, normName, normType, normDir } from './address.js';
+import { sameHouse, normName, normType, normDir, sameLot, lotUnit } from './address.js';
 
 const OIT = 'https://gis.colorado.gov/Public/rest/services';
 export const SVC = {
@@ -44,13 +44,19 @@ const mid = ring => { let a = 0, x = 0, y = 0; const [ox, oy] = ring[0]; for (le
 const DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 
 export function storiesFrom(h) { h = num(h); return h === null || h <= 0 ? null : h <= 6 ? 1 : h <= 9 ? 2 : 3; }
-const words = s => { const t = String(s || '').toUpperCase(); const m = t.match(/(\d(?:\.5)?)\s*(?:STORY|STORIES|STY)/); return m ? +m[1] : /RANCH/.test(t) ? 1 : null; };
+/* A story count out of the county's own style words, such as "1 and 1/2 Story" or "One and Half Story Fin". Split, bi, tri and multi levels, frames and ranges give no plain count. */
+export const words = s => {
+  const t = String(s || '').toUpperCase().replace(/\bONE\b/g, '1').replace(/\bTWO\b/g, '2').replace(/\bTHREE\b/g, '3').replace(/(\d)\s*(?:AND|&|\+)?\s*(?:1\/2|HALF|½)/g, '$1.5');
+  if (/SPLIT|LEVEL|RAISED|FRAME|\bLT\b|RISE|\d\s*[-+/]\s*\d|\d\+/.test(t)) return null;
+  const m = t.match(/(?:^|[^\d.\/])(\d(?:\.5)?)\s*(?:STORY|STORIES|STY)/); return m ? +m[1] : /RANCH/.test(t) ? 1 : null;
+};
 
 /* County records. Each returns {state, rec?, why?}. A record counts only when its own address line is this house. */
 const COUNTY = {
   async DENVER(h) {
+    if (!h.parcel || !h.situsOk) return { state: 'none', why: 'No lot matched this address, so no county record is used.' };
     const rows = (await ask(SVC.denver, { where: `SITE_NBR=${+h.num} AND SITE_NAME='${q(h.name)}'`, outFields: 'PARID,CD,OFCARD,SITE_NBR,SITE_DIR,SITE_NAME,SITE_MODE,SITE_MORE,AREA_ABG,BSMT_AREA,FBSMT_SQFT,STORY,BED_RMS,FULL_B,HLF_B,CCYRBLT,UNITS' })).map(f => f.attributes);
-    return one(rows.filter(r => sameHouse(h, { num: r.SITE_NBR, pre: r.SITE_DIR, name: r.SITE_NAME, type: r.SITE_MODE, unit: r.SITE_MORE }) && (!h.parcel || r.PARID === h.parcel)), r => ({
+    return one(rows.filter(r => sameHouse(h, { num: r.SITE_NBR, pre: r.SITE_DIR, name: r.SITE_NAME, type: r.SITE_MODE, unit: r.SITE_MORE }) && r.PARID === h.parcel), r => ({
       year: num(r.CCYRBLT) || null, size: num(r.AREA_ABG) || null, sizeName: '"Area above ground" in the city record', sizeSure: false, basement: num(r.BSMT_AREA), finished: num(r.FBSMT_SQFT), stories: num(r.STORY) || null, beds: num(r.BED_RMS), baths: num(r.FULL_B) === null ? null : r.FULL_B + ' full, ' + (num(r.HLF_B) || 0) + ' half', units: num(r.UNITS), from: 'City of Denver property records',
     }));
   },
@@ -63,7 +69,7 @@ const COUNTY = {
   },
   async ADAMS(h) {
     if (!h.parcel) return { state: 'none', why: 'No parcel number to look up.' };
-    if (!h.situsOk) return { state: 'none', why: 'The parcel\'s address doesn\'t match this house.' };
+    if (!h.situsOk || !h.unitOk) return { state: 'none', why: h.situsOk ? 'The county\'s record is for the whole lot, not this unit.' : 'The lot\'s address doesn\'t match this house.' };
     const pin = h.parcel.replace(/\D/g, '');
     const rows = (await ask(SVC.adams, { where: `parcelnb='${pin.padStart(13, '0')}'`, outFields: 'parcelnb,bldgid,bltasdesc,proptype,yrblt,sf,bedrooms,baths,bsmntsf,finbsmntsf' })).map(f => f.attributes).filter(r => /RESID/i.test(r.proptype || 'RESID'));
     return one(rows, r => ({
@@ -85,22 +91,21 @@ export async function pull(h, env) {
   const parcel = part('parcel', async () => {
     const rows = (await ask(SVC.parcel, { ...here, outFields: 'OBJECTID,countyName,parcel_id,account,situsAdd,sitAddCty,sitAddZip,landSqft,URL' }))
       .filter(f => !/^CNTY_/.test(f.attributes.parcel_id || '') && (f.attributes.parcel_id || f.attributes.account));
-    const read = f => { const m = String(f.attributes.situsAdd || '').toUpperCase().match(/^0*(\d+)(?:\s+(1\/2|1\/4|3\/4))?\s+(?:(N|S|E|W|NORTH|SOUTH|EAST|WEST)\s+)?(.+?)$/); return m && { num: m[1], frac: m[2] || '', pre: m[3], rest: m[4] }; };
-    const same = f => { const s = read(f); if (!s) return null; if (s.num !== h.num || s.frac !== h.frac) return false; if (normDir(s.pre) !== (h.pre || h.post) && normDir(s.pre)) return false; if (!normDir(s.pre) && h.pre && !new RegExp('\\b' + h.pre + '$').test(s.rest)) return false; const r = normName(s.rest); return r === h.name || r.startsWith(h.name + ' '); };
+    const same = f => sameLot(h, f.attributes.situsAdd);
     if (!rows.length) return { state: 'none' };
     const hits = rows.filter(f => same(f) === true), unknown = rows.filter(f => same(f) === null);
-    const units = h.unit ? hits.filter(f => new RegExp('(?:#|UNIT|APT|\\s)\\s*' + h.unit.replace(/\W/g, '\\$&') + '$').test(String(f.attributes.situsAdd).toUpperCase())) : [];
+    const units = h.unit ? hits.filter(f => lotUnit(f.attributes.situsAdd) === h.unit) : [];
     const pickd = units.length === 1 ? units[0] : hits.length === 1 ? hits[0] : !hits.length && unknown.length === 1 && rows.length === 1 ? unknown[0] : null;
     if (!pickd) return hits.length > 1 ? { state: 'many', count: hits.length } : { state: 'mismatch' };
     const a = pickd.attributes;
     // The shape is asked for by itself: Denver's filler parcel covers the whole city and takes half a minute to send.
     const shape = (await ask(SVC.parcel, { objectIds: a.OBJECTID, returnGeometry: 'true', outSR: 4326, outFields: 'OBJECTID' }))[0]?.geometry;
-    return { state: 'ok', id: a.parcel_id || a.account, county: a.countyName || '', situs: a.situsAdd || '', situsOk: same(pickd) === true, city: String(a.sitAddCty || '').toUpperCase().trim(), zip: String(a.sitAddZip || '').slice(0, 5), lot: num(a.landSqft), url: /^https:\/\//i.test(a.URL || '') ? a.URL : '', shape: shape?.rings?.length ? { rings: shape.rings } : null };
+    return { state: 'ok', id: a.parcel_id || a.account, county: a.countyName || '', situs: a.situsAdd || '', situsOk: same(pickd) === true, unitOk: !h.unit || lotUnit(a.situsAdd) === h.unit, city: String(a.sitAddCty || '').toUpperCase().trim(), zip: String(a.sitAddZip || '').slice(0, 5), lot: num(a.landSqft), url: /^https:\/\//i.test(a.URL || '') ? a.URL : '', shape: shape?.rings?.length ? { rings: shape.rings } : null };
   });
   const city = part('city', async () => { const r = await ask(SVC.city, { ...here, outFields: 'cityname' }); return r.length ? { state: 'ok', name: r[0].attributes.cityname } : { state: 'none' }; });
   const par = await parcel;
   const lot = par.state === 'ok' ? par.shape : null;
-  const house = { ...h, parcel: par.state === 'ok' ? par.id : '', situsOk: par.situsOk };
+  const house = { ...h, parcel: par.state === 'ok' ? par.id : '', situsOk: par.situsOk, unitOk: par.unitOk !== false };
   const pad = 0.0022;
   const [, , roads] = await Promise.all([
     city,
@@ -111,7 +116,7 @@ export async function pull(h, env) {
       const all = (await ask(SVC.building, { geometry: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].join(','), geometryType: 'esriGeometryEnvelope', inSR: 4326, outSR: 4326, spatialRel: 'esriSpatialRelIntersects', returnGeometry: 'true', outFields: 'SQFEET,HEIGHT,OCC_CLS,IMAGE_DATE' }))
         .filter(f => f.geometry?.rings?.length && inside(mid(f.geometry.rings[0]), lot));
       if (!all.length) return { state: 'none' };
-      const B = all.map(f => ({ sqft: Math.round(num(f.attributes.SQFEET) || 0), stories: storiesFrom(f.attributes.HEIGHT), year: f.attributes.IMAGE_DATE ? new Date(f.attributes.IMAGE_DATE).getUTCFullYear() : null, ring: f.geometry.rings[0], hit: inside(pt, f.geometry) })).sort((a, b) => b.sqft - a.sqft);
+      const B = all.map(f => ({ sqft: Math.round(num(f.attributes.SQFEET) || 0), stories: storiesFrom(f.attributes.HEIGHT), year: f.attributes.IMAGE_DATE ? new Date(f.attributes.IMAGE_DATE).getUTCFullYear() : null, ring: f.geometry.rings[0], key: Math.round(num(f.attributes.SQFEET) || 0) + '@' + f.geometry.rings[0][0].map(n => (+n).toFixed(6)).join(), hit: inside(pt, f.geometry) })).sort((a, b) => b.sqft - a.sqft);
       const hit = B.findIndex(b => b.hit), big = B.filter(b => b.sqft >= 500);
       // One house and small sheds is clear. Two house-sized buildings, with the address on neither, is not.
       const use = hit >= 0 && (B[hit].sqft >= 500 || big.length === 0) ? hit : big.length === 1 ? B.indexOf(big[0]) : B.length === 1 ? 0 : -1;
@@ -124,7 +129,7 @@ export async function pull(h, env) {
     }),
     part('county', async () => {
       const C = String(h.county || '').toUpperCase();
-      if (COUNTY[C]) { if (par.state === 'failed' && C !== 'DENVER') return { state: 'failed' }; return { ...(await COUNTY[C](house)), county: C }; }
+      if (COUNTY[C]) { if (par.state === 'failed') return { state: 'failed' }; return { ...(await COUNTY[C](house)), county: C }; }
       if (FILE[C] && par.state === 'failed') return { state: 'failed' };
       if (FILE[C] && env?.fileRecord) return { ...(await env.fileRecord(C, house)), county: C };
       return { state: 'closed', county: C };
@@ -133,9 +138,9 @@ export async function pull(h, env) {
       const C = await city;
       if (C.state === 'failed') return { state: 'failed' };
       if (C.name !== 'Denver') return { state: 'closed' };
-      const rows = (await ask(SVC.permits, { where: `ADDRESS_NUMBER=${+h.num} AND ADDRESS_STREETNAME='${q(h.name)}'`, outFields: 'DATE_ISSUED,PERMIT_NUM,CLASS,VALUATION,CONTRACTOR_NAME,FINAL_DATE,CANCEL,ADDRESS_STREETDIR,ADDRESS_STREETTYPE,ADDRESS_UNIT', orderByFields: 'DATE_ISSUED DESC', resultRecordCount: 200 })).map(f => f.attributes)
+      const rows = (await ask(SVC.permits, { where: `ADDRESS_NUMBER=${+h.num} AND ADDRESS_STREETNAME='${q(h.name)}'`, outFields: 'DATE_ISSUED,PERMIT_NUM,CLASS,VALUATION,FINAL_DATE,CANCEL,ADDRESS_STREETDIR,ADDRESS_STREETTYPE,ADDRESS_UNIT', orderByFields: 'DATE_ISSUED DESC', resultRecordCount: 200 })).map(f => f.attributes)
         .filter(r => sameHouse(h, { num: h.num, pre: r.ADDRESS_STREETDIR, name: h.name, type: r.ADDRESS_STREETTYPE, unit: r.ADDRESS_UNIT }, !!h.unit) && normType(r.ADDRESS_STREETTYPE) === h.type);
-      return { state: rows.length ? 'ok' : 'none', list: rows.map(r => ({ on: r.DATE_ISSUED, id: r.PERMIT_NUM, kind: r.CLASS, value: num(r.VALUATION), by: r.CONTRACTOR_NAME, final: r.FINAL_DATE || null, canceled: r.CANCEL || null, unit: r.ADDRESS_UNIT || '' })) };
+      return { state: rows.length ? 'ok' : 'none', list: rows.map(r => ({ on: r.DATE_ISSUED, id: r.PERMIT_NUM, kind: r.CLASS, value: num(r.VALUATION), final: r.FINAL_DATE || null, canceled: r.CANCEL || null, unit: r.ADDRESS_UNIT || '' })) };
     }),
   ]);
   // Which way the front faces: from the house toward the street it's named for. Always a guess.
@@ -176,7 +181,7 @@ export function read(h, F, typed = {}) {
   const fact = (id, name, v, sure, n) => add(id, name, v ?? (c.state === 'closed' || c.state === 'ok' ? 'Not listed' : miss), v !== null && v !== undefined && sure, v !== null && v !== undefined ? n : rec ? `${rec.from} don't list it` : note);
   fact('year', 'Year built', rec?.year ? String(rec.year) : null, true, rec?.from);
   fact('size', rec?.sizeName ? 'Square feet: ' + rec.sizeName : 'Square feet', rec?.size ? rec.size.toLocaleString('en-US') + ' sq ft' : null, rec?.sizeSure, rec ? rec.from + (rec.sizeNote ? '. ' + rec.sizeNote : '. I couldn\'t confirm what the county counts, so measure it.') : '');
-  fact('basement', 'Basement', !rec || rec.basement === null ? null : rec.basement === 0 ? 'None on record' : `${rec.basement.toLocaleString('en-US')} sq ft` + (rec.finished !== null ? `, ${rec.finished.toLocaleString('en-US')} finished` : ', finished part not listed'), rec?.finished !== null || rec?.basement === 0, rec?.from);
+  fact('basement', 'Basement', !rec || rec.basement === null ? null : rec.basement === 0 ? 'None on record' : `${rec.basement.toLocaleString('en-US')} sq ft` + (rec.finished !== null ? `, ${rec.finished.toLocaleString('en-US')} finished` : ', finished part not listed'), rec?.basement !== 0 && rec?.finished !== null, rec?.basement === 0 ? rec.from + '. The record shows none, but a blank looks the same. Check on site.' : rec?.from);
   const map = b?.stories, cs = rec?.stories;
   if (cs && map && Math.round(cs) !== map) add('stories', 'Stories', `County says ${cs}. Map height suggests ${map}.`, false, 'They disagree. Check on site.');
   else if (cs) add('stories', 'Stories', String(cs), true, rec.from);

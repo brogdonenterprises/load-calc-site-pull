@@ -1,4 +1,7 @@
-# Two separate apps with two separate databases. Matt runs the deploy; nothing here goes live by itself.
+# Two separate apps with two separate databases. The owner runs the deploy; nothing here goes live by itself.
+# TEAM, AUD, OWNER, BACKUP_KEY and REPORT_KEY are typed in as Cloudflare secrets, never here: this file is public.
+# Off switch: add a setting named OFF with any value except 0. keep_vars stops a deploy from clearing it.
+keep_vars = true
 name = "load-calc"
 main = "worker/index.js"
 compatibility_date = "2026-08-01"
@@ -6,7 +9,6 @@ workers_dev = true
 preview_urls = false
 assets = { directory = "public", binding = "ASSETS", run_worker_first = true }
 triggers = { crons = ["15 9 * * *"] }
-vars = { TEAM = "", AUD = "", OWNER = "" }
 [[d1_databases]]
 binding = "DB"
 database_name = "load-calc-db"
@@ -14,7 +16,7 @@ database_id = "fill-in-at-setup"
 
 [env.test]
 name = "load-calc-test"
-vars = { TEAM = "", AUD = "", OWNER = "", TEST = "1" }
+vars = { TEST = "1" }
 [[env.test.d1_databases]]
 binding = "DB"
 database_name = "load-calc-test-db"
