@@ -20,4 +20,4 @@ vars = { TEST = "1" }
 [[env.test.d1_databases]]
 binding = "DB"
 database_name = "load-calc-test-db"
-database_id = "fill-in-at-setup"
+database_id = "f4251588-fa6a-49f2-bc45-d160a41b34ef" # the test database, an address and not a key
