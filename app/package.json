@@ -7,6 +7,6 @@
   },
   "devDependencies": {
     "leaflet": "^1.9.4",
-    "miniflare": "^5.20261217.1"
+    "miniflare": "^4.20260730.0"
   }
 }

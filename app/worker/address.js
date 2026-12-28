@@ -71,6 +71,7 @@ export function parse(typed) {
   }
   m = s.match(/\s(?:#|APT\.?|APARTMENT|UNIT|STE\.?|SUITE)\s*#?\s*([A-Z0-9-]+)$/);
   if (m) { out.unit = normUnit(m[1]); s = s.slice(0, m.index).trim(); }
+  else if ((m = s.match(/\s(RM|ROOM|LOT|BLDG|TRLR|FL)\s+([A-Z0-9-]+)$/))) { out.unit = (m[1] === 'ROOM' ? 'RM' : m[1]) + ' ' + m[2]; s = s.slice(0, m.index).trim(); }
   m = s.match(/^(\d+)(?:\s*-\s*([A-Z0-9]))?([A-Z])?(?:\s+(1\/2|1\/4|3\/4))?\s+(.+)$/);
   if (!m) return out;
   out.num = String(+m[1]);
@@ -103,7 +104,7 @@ export function fromRow(a) {
 const nice = s => s.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()).replace(/(\d)(St|Nd|Rd|Th)\b/g, (_, d, t) => d + t.toLowerCase());
 export function label(r, unit = true) {
   const line = [r.num, r.frac, r.pre, nice(r.name).replace(/^Cr /, 'County Rd ').replace(/^Hwy /, 'Hwy '), r.type && nice(r.type), r.post].filter(Boolean).join(' ') + (unit && r.unit ? (/^(?:RM|BLDG|LOT|TRLR|STE|FL)\b/.test(r.unit) ? ' ' : ' Unit ') + r.unit : '');
-  return line + ', ' + (r.city ? nice(r.city) : nice(r.county) + ' County') + ', CO' + (r.zip ? ' ' + r.zip : '');
+  return line + ', ' + (r.city ? nice(r.city) : /^(?:DENVER|BROOMFIELD)$/i.test(r.county) ? nice(r.county) : nice(r.county) + ' County') + ', CO' + (r.zip ? ' ' + r.zip : '');
 }
 export const streetId = r => [r.num, r.frac, r.pre, r.name, r.type, r.post, r.county].join('|');
 
@@ -128,12 +129,13 @@ export async function match(typed, { list, dirs }) {
   let R = rows.map(fromRow).filter(r => p.names.includes(r.name) && r.frac === p.frac);
   if (!R.length) {
     // "Hwy 74" and "County Rd 74" stay different streets. Only the spelling is allowed to slip.
-    const first = core(p.name)[0];
-    const near = /\d/.test(p.name) ? [] : (await list(`AddrNum='${sql(p.num)}' AND StreetName LIKE '${sql(first)}%'`)).map(fromRow)
-      .filter(r => r.frac === p.frac && distance(r.name, p.name) <= (p.name.length > 5 ? 2 : 1) && (!p.type || r.type === p.type) && (!p.city || !r.city || r.city === p.city));
+    const first = p.name[0];
+    const all = /\d/.test(p.name) ? [] : (await list(`AddrNum='${sql(p.num)}' AND StreetName LIKE '${sql(first)}%'`)).map(a => { rows.push(a); return fromRow(a); });
+    R = all.filter(r => p.names.includes(r.name) && r.frac === p.frac); // same name once marks like O'Fallon's are set aside
+    const near = R.length ? [] : all.filter(r => r.frac === p.frac && distance(r.name, p.name) <= (p.name.length > 5 ? 2 : 1) && (!p.type || r.type === p.type) && (!p.city || !r.city || r.city === p.city));
     const opts = houses(near);
     if (opts.length) return { ask: { why: 'spelling', say: 'That exact street isn\'t on the state list. Did you mean one of these?', options: opts }, p };
-    return { missing: true, say: 'Couldn\'t confirm this house on the state address list. Check the spelling, or save it as "not confirmed."', p };
+    if (!R.length) return { missing: true, say: 'Couldn\'t confirm this house on the state address list. Check the spelling, or save it as "not confirmed."', p };
   }
   const reasons = [];
   if (p.type) { const t = R.filter(r => r.type === p.type); if (t.length) R = t; else reasons.push('type'); }

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#12343b">
+<title>Load Calc</title>
+<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
+<link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="vendor/leaflet.css"><link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="testbar" hidden>Test copy. Made-up houses only. Not tested.</div>
+<header>
+  <h1>Load Calc</h1>
+  <p id="saved" role="status" aria-live="polite"></p>
+</header>
+<nav aria-label="Main sections">
+  <button data-tab="house" aria-current="page"><b>House</b><i id="n-house"></i></button>
+  <button data-tab="checks"><b>Checklist</b><i id="n-checks"></i></button>
+  <button data-tab="measure"><b>Measure</b><i id="n-measure"></i></button>
+  <button data-tab="catalog"><b>Catalog</b><i id="n-catalog"></i></button>
+</nav>
+<main>
+  <div id="notices"></div>
+  <section id="t-house">
+    <form id="find" class="card" novalidate>
+      <label for="q">Address</label>
+      <div class="row"><input id="q" type="text" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="search" placeholder="123 S Main St, Denver" aria-describedby="qerr hint"><button class="main" id="go">Pull</button></div>
+      <p class="err" id="qerr" role="alert" hidden></p>
+      <p class="small" id="hint">House number, street and city. Every search is saved in your catalog.</p>
+      <p id="status" role="status" aria-live="polite"></p>
+    </form>
+    <div id="answer"></div>
+    <div id="housebox"></div>
+    <div class="card" id="notecard">
+      <label for="notes" id="notefor">Notes</label>
+      <textarea id="notes" rows="5" data-path="notes" placeholder="Window sizes by side, attic R-value, duct location"></textarea>
+    </div>
+    <div id="morebox"></div>
+  </section>
+  <section id="t-checks" hidden></section>
+  <section id="t-measure" hidden></section>
+  <section id="t-catalog" hidden></section>
+</main>
+<footer>
+  <p><b>Not a safety inspection.</b> This app gathers facts for a load calculation. It doesn't say whether anything in a house is safe.</p>
+  <p id="credit"></p>
+</footer>
+<dialog id="dlg" aria-labelledby="dlg-t"><h2 id="dlg-t"></h2><div id="dlg-b"></div><div class="row end" id="dlg-x"></div></dialog>
+<script src="vendor/leaflet.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

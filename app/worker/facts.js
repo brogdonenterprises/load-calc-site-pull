@@ -85,8 +85,8 @@ export async function pull(h, env) {
   const parcel = part('parcel', async () => {
     const rows = (await ask(SVC.parcel, { ...here, outFields: 'OBJECTID,countyName,parcel_id,account,situsAdd,sitAddCty,sitAddZip,landSqft,URL' }))
       .filter(f => !/^CNTY_/.test(f.attributes.parcel_id || '') && (f.attributes.parcel_id || f.attributes.account));
-    const read = f => { const m = String(f.attributes.situsAdd || '').toUpperCase().match(/^0*(\d+)\s+(?:(N|S|E|W|NORTH|SOUTH|EAST|WEST)\s+)?(.+?)$/); return m && { num: m[1], pre: m[2], rest: m[3] }; };
-    const same = f => { const s = read(f); if (!s) return null; if (s.num !== h.num) return false; if (normDir(s.pre) !== (h.pre || h.post) && normDir(s.pre)) return false; if (!normDir(s.pre) && h.pre && !new RegExp('\\b' + h.pre + '$').test(s.rest)) return false; const r = normName(s.rest); return r === h.name || r.startsWith(h.name + ' '); };
+    const read = f => { const m = String(f.attributes.situsAdd || '').toUpperCase().match(/^0*(\d+)(?:\s+(1\/2|1\/4|3\/4))?\s+(?:(N|S|E|W|NORTH|SOUTH|EAST|WEST)\s+)?(.+?)$/); return m && { num: m[1], frac: m[2] || '', pre: m[3], rest: m[4] }; };
+    const same = f => { const s = read(f); if (!s) return null; if (s.num !== h.num || s.frac !== h.frac) return false; if (normDir(s.pre) !== (h.pre || h.post) && normDir(s.pre)) return false; if (!normDir(s.pre) && h.pre && !new RegExp('\\b' + h.pre + '$').test(s.rest)) return false; const r = normName(s.rest); return r === h.name || r.startsWith(h.name + ' '); };
     if (!rows.length) return { state: 'none' };
     const hits = rows.filter(f => same(f) === true), unknown = rows.filter(f => same(f) === null);
     const units = h.unit ? hits.filter(f => new RegExp('(?:#|UNIT|APT|\\s)\\s*' + h.unit.replace(/\W/g, '\\$&') + '$').test(String(f.attributes.situsAdd).toUpperCase())) : [];
@@ -105,7 +105,7 @@ export async function pull(h, env) {
   const [, , roads] = await Promise.all([
     city,
     part('building', async () => {
-      if (par.state === 'failed') return { state: 'noparcel', why: 'The lot couldn\'t load, so no building is used.' };
+      if (par.state === 'failed') return { state: 'failed', why: 'The lot couldn\'t load, so no building is used.' };
       if (!lot || !par.situsOk) return { state: 'noparcel', why: 'No lot matched this address, so no building is used.' };
       const xs = lot.rings.flat().map(p => p[0]), ys = lot.rings.flat().map(p => p[1]);
       const all = (await ask(SVC.building, { geometry: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].join(','), geometryType: 'esriGeometryEnvelope', inSR: 4326, outSR: 4326, spatialRel: 'esriSpatialRelIntersects', returnGeometry: 'true', outFields: 'SQFEET,HEIGHT,OCC_CLS,IMAGE_DATE' }))
@@ -190,6 +190,8 @@ export function read(h, F, typed = {}) {
   const R = P.roads || {};
   add('front', 'Front faces', R.state === 'ok' ? `${R.front}, a guess` : R.state === 'failed' ? fail : 'Not known', false, R.state === 'ok' ? `Toward the named street${R.corner ? '. This may be a corner lot' : ''}. Check with a compass.` : 'Check with a compass.');
   add('parcel', 'Lot', par.state === 'ok' ? `${par.id}${par.lot ? `, ${Math.round(par.lot).toLocaleString('en-US')} sq ft` : ''}` : par.state === 'failed' ? fail : par.state === 'many' ? `${par.count} lot records at this address` : par.state === 'mismatch' ? 'The lot here has a different address, so it isn\'t used' : 'None found', par.state === 'ok' && par.situsOk === true, 'State parcel map');
+  // If the address itself isn't sure, nothing found through it can be.
+  if (!addressSure) for (const l of L) if (l.sure) { l.sure = false; l.note = 'The address isn\'t sure, so this isn\'t. ' + l.note; }
   return { lines: L, addressSure, mismatch: bad.length ? `The address found doesn't match the ${bad.join(' or the ')}.` : '', assessor: par.situsOk ? par.url : '', office };
 }
 const title = s => String(s).toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase());
