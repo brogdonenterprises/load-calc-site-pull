@@ -25,6 +25,7 @@ export class Ctx {
     const p = await c.newPage(); p.setDefaultTimeout(9000); p.on('pageerror', e => this.errors.push(e.message));
     p.D = D; await p.goto(D.url); await this.ready(p); return p;
   }
+  tool(name) { const at = new URL('../' + name, import.meta.url); return import('data:text/javascript,' + encodeURIComponent(this.load(name).replace(/from '(\.[^']+)'/g, (_, x) => `from '${new URL(x, at).href}'`))); } // a helper script, broken copy or not
   ready = p => p.waitForSelector('body[data-ready]');
   async close() { for (const f of this.end.reverse()) try { await f(); } catch { /* closing */ } if (this.errors.length) throw new Error('the page hit an error: ' + this.errors[0]); }
   async site(html) { const s = createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(html); }); await new Promise(r => s.listen(0, '127.0.0.1', r)); this.end.push(() => new Promise(r => { s.closeAllConnections(); s.close(r); })); return 'http://localhost:' + s.address().port; }
