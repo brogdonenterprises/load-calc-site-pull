@@ -51,14 +51,14 @@ const COUNTY = {
   async DENVER(h) {
     const rows = (await ask(SVC.denver, { where: `SITE_NBR=${+h.num} AND SITE_NAME='${q(h.name)}'`, outFields: 'PARID,CD,OFCARD,SITE_NBR,SITE_DIR,SITE_NAME,SITE_MODE,SITE_MORE,AREA_ABG,BSMT_AREA,FBSMT_SQFT,STORY,BED_RMS,FULL_B,HLF_B,CCYRBLT,UNITS' })).map(f => f.attributes);
     return one(rows.filter(r => sameHouse(h, { num: r.SITE_NBR, pre: r.SITE_DIR, name: r.SITE_NAME, type: r.SITE_MODE, unit: r.SITE_MORE }) && (!h.parcel || r.PARID === h.parcel)), r => ({
-      year: num(r.CCYRBLT) || null, size: num(r.AREA_ABG) || null, sizeName: 'Above ground, finished', sizeSure: true, basement: num(r.BSMT_AREA), finished: num(r.FBSMT_SQFT), stories: num(r.STORY) || null, beds: num(r.BED_RMS), baths: num(r.FULL_B) === null ? null : r.FULL_B + ' full, ' + (num(r.HLF_B) || 0) + ' half', units: num(r.UNITS), from: 'City of Denver property records',
+      year: num(r.CCYRBLT) || null, size: num(r.AREA_ABG) || null, sizeName: '"Area above ground" in the city record', sizeSure: false, basement: num(r.BSMT_AREA), finished: num(r.FBSMT_SQFT), stories: num(r.STORY) || null, beds: num(r.BED_RMS), baths: num(r.FULL_B) === null ? null : r.FULL_B + ' full, ' + (num(r.HLF_B) || 0) + ' half', units: num(r.UNITS), from: 'City of Denver property records',
     }));
   },
   async JEFFERSON(h) {
     if (!h.parcel) return { state: 'none', why: 'No parcel number to look up.' };
     const rows = (await ask(SVC.jefferson, { where: `PIN='${q(h.parcel)}'`, outFields: 'PIN,PRPSTRNUM,PRPSTRDIR,PRPSTRNAM,PRPSTRTYP,PRPSTRSFX,PRPSTRUNT,STTTYPUSE,STTYRBLT,STTGRSAREA,STTBSTAREA,STTNBRBLDG,STTNBRUNT' })).map(f => f.attributes);
     return one(rows.filter(r => sameHouse(h, { num: r.PRPSTRNUM, pre: r.PRPSTRDIR || r.PRPSTRSFX, name: r.PRPSTRNAM, type: r.PRPSTRTYP, unit: r.PRPSTRUNT })), r => ({
-      year: num(r.STTYRBLT) || null, size: num(r.STTGRSAREA) || null, sizeName: '"Gross area" in the county record', sizeSure: false, basement: num(r.STTBSTAREA), finished: null, stories: words(r.STTTYPUSE), beds: null, baths: null, units: num(r.STTNBRUNT), from: 'Jefferson County parcel records', style: r.STTTYPUSE || '',
+      year: num(r.STTYRBLT) || null, size: num(r.STTGRSAREA) || null, sizeName: '"Gross area" in the county record', sizeSure: true, sizeNote: 'The county counts above-ground and garden-level floors, measured outside. Basement not included.', basement: num(r.STTBSTAREA), finished: null, stories: words(r.STTTYPUSE), beds: null, baths: null, units: num(r.STTNBRUNT), from: 'Jefferson County parcel records', style: r.STTTYPUSE || '',
     }));
   },
   async ADAMS(h) {
@@ -175,7 +175,7 @@ export function read(h, F, typed = {}) {
   const fail = 'Couldn\'t load', miss = c.state === 'failed' ? fail : 'Not found', note = c.state === 'failed' ? 'The county\'s records didn\'t answer. Try again.' : c.state === 'closed' ? `${title(c.county || h.county || '')} County has no records this app can read. Use the assessor link, then type it in.` : c.why || '';
   const fact = (id, name, v, sure, n) => add(id, name, v ?? (c.state === 'closed' || c.state === 'ok' ? 'Not listed' : miss), v !== null && v !== undefined && sure, v !== null && v !== undefined ? n : rec ? `${rec.from} don't list it` : note);
   fact('year', 'Year built', rec?.year ? String(rec.year) : null, true, rec?.from);
-  fact('size', rec?.sizeName ? 'Square feet: ' + rec.sizeName : 'Square feet', rec?.size ? rec.size.toLocaleString('en-US') + ' sq ft' : null, rec?.sizeSure, rec ? rec.from + (rec.sizeSure ? '. Basement not included.' : '. I couldn\'t confirm what the county counts, so measure it.') : '');
+  fact('size', rec?.sizeName ? 'Square feet: ' + rec.sizeName : 'Square feet', rec?.size ? rec.size.toLocaleString('en-US') + ' sq ft' : null, rec?.sizeSure, rec ? rec.from + (rec.sizeNote ? '. ' + rec.sizeNote : '. I couldn\'t confirm what the county counts, so measure it.') : '');
   fact('basement', 'Basement', !rec || rec.basement === null ? null : rec.basement === 0 ? 'None on record' : `${rec.basement.toLocaleString('en-US')} sq ft` + (rec.finished !== null ? `, ${rec.finished.toLocaleString('en-US')} finished` : ', finished part not listed'), rec?.finished !== null || rec?.basement === 0, rec?.from);
   const map = b?.stories, cs = rec?.stories;
   if (cs && map && Math.round(cs) !== map) add('stories', 'Stories', `County says ${cs}. Map height suggests ${map}.`, false, 'They disagree. Check on site.');
