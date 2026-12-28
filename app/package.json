@@ -1,0 +1,12 @@
+{
+  "name": "load-calc",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "devDependencies": {
+    "leaflet": "^1.9.4",
+    "miniflare": "^5.20261217.1"
+  }
+}
