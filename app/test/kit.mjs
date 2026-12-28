@@ -48,12 +48,13 @@ export const press = async (p, title, b) => { await p.waitForFunction(t => docum
 export const okay = async p => { await p.waitForFunction(() => document.querySelector('#dlg').open); const t = await p.textContent('#dlg'); await p.click('#dlg-x button >> nth=-1'); return t; };
 export const dump = async S => { const o = {}; for (const t of ['house', 'field', 'pull', 'search', 'gate', 'gone', 'log', 'meta']) o[t] = (await S.DB.prepare('SELECT * FROM ' + t).all()).results; return o; };
 
+let made = 0;
 /* A pretend Google: Drive folder, email, settings and web calls that land on the test server. */
 export function google(ctx, S, G = {}) {
-  G.files ??= []; G.mail ??= []; G.props ??= { APP: 'https://app.example', READ_KEY: BACKUP, REPORT_KEY: REPORT, EMAIL: 'owner@example.com' }; G.now ??= 0; let n = 0;
-  const file = f => ({ getName: () => f.name, setName: x => { f.name = x; }, getId: () => f.id, setTrashed: () => { G.files.splice(G.files.indexOf(f), 1); (G.trash ??= []).push(f); }, setContent: t => { f.body = t; }, getBlob: () => ({ getDataAsString: () => f.body }) });
+  G.files ??= []; G.mail ??= []; G.props ??= { APP: 'https://app.example', READ_KEY: BACKUP, REPORT_KEY: REPORT, EMAIL: 'owner@example.com' }; G.now ??= 0;
+  const file = f => ({ getName: () => f.name, setName: x => { if (G.stuck) throw new Error('cut off'); f.name = x; }, getId: () => f.id, setTrashed: () => { G.files.splice(G.files.indexOf(f), 1); (G.trash ??= []).push(f); }, setContent: t => { f.body = t; }, getBlob: () => ({ getDataAsString: () => f.body }) });
   const iter = L => { let i = 0; L = [...L]; return { hasNext: () => i < L.length, next: () => file(L[i++]) }; };
-  const folder = { getId: () => 'folder1', isTrashed: () => !!G.binned, getSharingAccess: () => (G.open ? 'ANYONE' : 'P'), getEditors: () => G.people || [], getViewers: () => [], createFile: (name, body) => { if (G.full) throw new Error('Drive is full'); const f = { id: 'f' + n++, name, body: G.garble ? body.slice(0, 50) : body }; G.files.push(f); return file(f); }, getFiles: () => iter(G.files), getFilesByName: x => iter(G.files.filter(f => f.name === x)) };
+  const folder = { getId: () => 'folder1', isTrashed: () => !!G.binned, getSharingAccess: () => (G.open ? 'ANYONE' : 'P'), getEditors: () => G.people || [], getViewers: () => [], createFile: (name, body) => { if (G.full) throw new Error('Drive is full'); const f = { id: 'f' + made++, name, body: G.garble ? body.slice(0, 50) : body }; G.files.push(f); return file(f); }, getFiles: () => iter(G.files), getFilesByName: x => iter(G.files.filter(f => f.name === x)) };
   // The script's calls are written as if they wait, so answers are fetched ahead of each run.
   return { G, async run({ block, feed } = {}) {
     const at = Date.now() + G.now * DAY; class D extends Date { constructor(...a) { super(...(a.length ? a : [at])); } static now() { return at; } }

@@ -41,7 +41,7 @@ function set(path, v) {
   if (!H) { put('draft', v ? { v, at: Date.now(), for: get('draft')?.for || $('#q').value.trim() } : null); return status(); }
   const u = unsent(H.id), ver = path === 'gate' ? H.gate?.ver || 0 : H.fields[path]?.ver || 0;
   u.label = H.label; u.c[path] = { v, ver: u.c[path]?.ver ?? ver, at: Date.now(), n: (u.c[path]?.n || 0) + 1, clash: u.c[path]?.clash, sent: u.c[path]?.sent };
-  setUnsent(H.id, u); status(); later(500);
+  const was = document.querySelector('.refused'); setUnsent(H.id, u); if (was) drawNotices(); status(); later(500);
 }
 /* ---------- talking to the server ---------- */
 async function api(path, { method = 'GET', body, wait = 15000, signal } = {}) {
@@ -415,9 +415,10 @@ function rows() {
 function pickRow(h) { if (['ask', 'missing', 'refused', 'failed'].includes(h.status)) { clear(); go('house'); $('#q').value = h.typed || h.label; from = h.id; result = { say: `You searched this on ${date(h.searched)}: ${KIND[h.status].toLowerCase()}. Tap Pull to try it again.` , note: null }; draw(); extraErase(h); } else open(h.id); }
 function extraErase(h) { $('#said')?.append(el('div', { class: 'row end' }, btn('Erase this search', () => dialog(`Erase the search "${h.label}"?`, [el('p', {}, 'It can\'t be undone.')], [['Keep it', null, ''], ['Erase this search', () => { act('/api/house/' + h.id, { method: 'DELETE' }, () => { from = ''; result = { gone: true }; }); }, 'danger']]), 'danger'))); }
 function care() {
-  const b = info?.backup;
+  const b = info?.backup, had = $('#old'); if (had && had === document.activeElement) return; // never redraw under someone pasting
   fill('#care', el('div', { class: 'card' }, el('h2', {}, 'Bring in old notes'), el('p', { class: 'small' }, 'On the old page, tap "Copy my saved notes", then paste here.'), el('label', { for: 'old' }, 'Old notes'), el('textarea', { id: 'old', rows: 3 }), el('p', { class: 'err', id: 'olderr', hidden: true }), el('div', { class: 'row' }, btn('Bring them in', bringIn, 'main', { id: 'bring' }))),
     el('div', { class: 'card' }, el('h2', {}, 'Backups and erasing'), el('p', {}, b ? (b.lastGood ? `Last good backup: ${date(b.lastGood)}. ${many(b.copies, 'copy').replace('copys', 'copies')} kept.` : 'No backup yet.') : 'Backup status couldn\'t load.'), el('p', { class: 'small' }, 'A house erases 3 years after you last open it, with a 30-day warning here and by email. Hold stops that.'), el('div', { class: 'row' }, btn('Sign out', signOut, '', { id: 'signout' }), btn('Erase the whole catalog', askDeleteAll, 'danger', { id: 'delall', disabled: !catalog?.length }))));
+  if (had?.value) $('#old').value = had.value;
 }
 function readOld(t) { const m = t.match(/LOADCALC1:([A-Za-z0-9+/=\s]+)/); if (!m) return null; try { return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[1].replace(/\s/g, '')), c => c.charCodeAt(0)))); } catch { return null; } }
 async function bringIn() {
@@ -479,7 +480,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 addEventListener('storage', () => status());
 /* Signing out in one tab clears the others, and a page the Back button brings back starts over. */
 const tabs = 'BroadcastChannel' in window ? new BroadcastChannel('lc') : null;
-if (tabs) tabs.onmessage = () => { leaving = true; H = null; document.body.textContent = 'Signed out.'; location.reload(); };
+if (tabs) tabs.onmessage = () => { leaving = true; H = null; try { sessionStorage.clear(); } catch { /* fine */ } document.body.replaceChildren(el('main', {}, el('div', { class: 'card' }, el('h1', {}, 'Signed out'), el('p', {}, 'You signed out in another tab.'), el('a', { class: 'btn', href: '/' }, 'Sign in')))); }; // no reload here: it could beat the sign-out and bring the house back
 addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 60000);
 (async () => {
