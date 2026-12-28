@@ -1,0 +1,17 @@
+// Looks for keys and passwords in the files and in every past version. node scan.mjs [folder]
+import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+const KEY = [
+  ['a private key', /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/], ['a Google key', /AIza[0-9A-Za-z_-]{35}/], ['an Amazon key', /AKIA[0-9A-Z]{16}/], ['a GitHub key', /gh[pousr]_[0-9A-Za-z]{30,}|github_pat_[0-9A-Za-z_]{40,}/],
+  ['an AI key', /sk-[A-Za-z0-9_-]{24,}/], ['an Esri key', /AAPK[0-9A-Za-z_-]{40,}/], ['a sign-in pass', /eyJ[\w-]{15,}\.eyJ[\w-]{15,}\.[\w-]{15,}/],
+  ['a named secret', /(?:api[_-]?key|secret|token|passw(?:or)?d|backup_key|report_key|read_key)["']?\s*[:=]\s*["'][^"'\s$]{16,}["']/i],
+];
+const FAKE = /for-tests-only/; // the made-up keys in test/ say so
+export function scan(dir) {
+  const git = (...a) => execFileSync('git', ['-C', dir, ...a], { maxBuffer: 1 << 29 }).toString(), hits = [];
+  const look = (where, text) => { for (const line of text.split('\n')) for (const [what, re] of KEY) if (re.test(line) && !FAKE.test(line)) hits.push({ where, what }); };
+  for (const f of git('ls-files', '-co', '--exclude-standard').split('\n').filter(Boolean)) if (!/\.png$|package-lock/.test(f)) look('file ' + f, execFileSync('cat', [`${dir}/${f}`], { maxBuffer: 1 << 28 }).toString());
+  let at = ''; for (const line of git('log', '--all', '-p', '--no-color', '--format=@@commit %h').split('\n')) if (line.startsWith('@@commit ')) at = 'history ' + line.slice(9); else if (/^\+/.test(line)) look(at, line);
+  return hits;
+}
+if (import.meta.url === pathToFileURL(process.argv[1] || '').href) { const h = scan(process.argv[2] || '.'); for (const x of h) console.log(`${x.what} in ${x.where}`); console.log(h.length ? `${h.length} found.` : 'No keys found in the files or their history.'); process.exit(h.length ? 1 : 0); }

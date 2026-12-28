@@ -16,7 +16,9 @@ const many = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const MEM = {}; let refuses = false;
 const raw = k => { if (k in MEM) return MEM[k]; try { return localStorage.getItem('lc:' + k); } catch { return null; } };
 const get = k => { try { return JSON.parse(raw(k)); } catch { return null; } };
+let leaving = false; // signing out: a late answer from the server must not put a house back on this device
 function put(k, v) {
+  if (leaving && v !== null) return;
   const s = v === null ? null : JSON.stringify(v);
   try { if (s === null) localStorage.removeItem('lc:' + k); else localStorage.setItem('lc:' + k, s); delete MEM[k]; if (!Object.keys(MEM).length) refuses = false; }
   catch { MEM[k] = s; refuses = true; }
@@ -91,7 +93,7 @@ async function flush() {
   } finally { sending = false; }
   status(); if (again) later(50); else if (waiting() && net) later(15000);
 }
-function keep() { if (!H) return; const { ...c } = H; put('house', c); try { sessionStorage.setItem('lc:open', H.id); } catch { /* fine */ } }
+function keep() { if (!H || leaving) return; const { ...c } = H; put('house', c); try { sessionStorage.setItem('lc:open', H.id); } catch { /* fine */ } }
 function wasErased(id) {
   const u = unsent(id), saved = get('house');
   if (saved?.id === id) put('house', null);
@@ -196,7 +198,7 @@ function askDeleteAll() {
 }
 function signOut() {
   const n = waiting() + (get('draft') ? 1 : 0);
-  const out = async () => { for (const k of keys('')) put(k, null); try { sessionStorage.clear(); for (const c of await caches.keys()) await caches.delete(c); for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch { /* fine */ } location.href = '/cdn-cgi/access/logout'; };
+  const out = async () => { leaving = true; for (const k of keys('')) put(k, null); try { sessionStorage.clear(); for (const c of await caches.keys()) await caches.delete(c); for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch { /* fine */ } location.href = '/cdn-cgi/access/logout'; };
   if (!n) return out();
   dialog('You have work that isn\'t saved', [el('p', {}, `${many(n, 'change')} on this device ${n === 1 ? 'hasn\'t' : 'haven\'t'} been sent. Signing out throws ${n === 1 ? 'it' : 'them'} away.`)], [['Stay signed in', null, 'main'], ['Sign out and lose it', () => { out(); }, 'danger']]);
 }
@@ -309,7 +311,7 @@ function drawHouse() {
   const facts = el('div', { class: 'card' }, el('h2', {}, 'Facts'), el('ul', { class: 'facts', id: 'facts' }, lines, rest));
   const off = r.office && OFFICE[r.office.replace(/ \(outside.*/, '')];
   const side = el('div', {}, F ? el('div', { class: 'card' }, el('h2', {}, 'Lot and roof'), el('div', { id: 'map', role: 'img', 'aria-label': 'Satellite photo with the lot and building outlined' }), el('p', { class: 'small', id: 'mapnote' }, 'Blue is the lot. Orange is the building used. The photo can be blurry up close.')) : null,
-    F ? el('div', { class: 'card', id: 'permits' }, el('h2', {}, 'Permits'), P.permits ? permitLines(P.permits).map(t => el('p', {}, t)) : null, el('div', { class: 'row' }, off ? link('Open ' + off.name, off.url) : el('p', {}, r.office ? `Call ${r.office} for permits. I don't have a tested link for it.` : 'The permit office isn\'t known yet.'), r.assessor ? link('Open the assessor\'s page', r.assessor) : null)) : null,
+    F ? el('div', { class: 'card', id: 'permits' }, el('h2', {}, 'Permits'), P.permits ? permitLines(P.permits).map(t => el('p', {}, t)) : null, el('div', { class: 'row' }, off?.url ? link('Open ' + off.name, off.url) : null, off?.call ? el('p', {}, `${off.url ? 'Or call' : `Call the ${off.name} for permits:`} `, el('a', { href: 'tel:' + off.call.replace(/\D/g, '') }, off.call)) : off ? null : el('p', {}, r.office ? `Call the ${r.office.replace(/ \(outside.*/, '')} building office for permits. This app has no tested link for it.` : 'The permit office isn\'t known yet.'), off && !off.search && off.url ? el('p', { class: 'small' }, 'This page doesn\'t say you can look up old permits. You may have to call.') : null, r.assessor ? link('Open the assessor\'s page', r.assessor) : null)) : null,
     el('div', { class: 'card', id: 'safety' }, el('h2', {}, 'Safety'), el('p', {}, 'This app isn\'t a safety inspection.'), el('p', {}, chip('stop', 'Not safety-checked. Don\'t use.'), ' ', el('b', {}, 'Attic: '), 'heat, wiring, falls and old insulation can hurt you. This app can\'t tell you an attic is safe to enter.'), el('p', {}, chip('stop', 'Not safety-checked. Don\'t use.'), ' ', el('b', {}, 'Altitude: '), 'furnaces lose heat output at altitude. Use the manual for the exact model. This app gives no number.')));
   box.push(el('div', { class: 'split' }, facts, side));
   const g = unsent(H.id).c.gate, when = g ? g.at + 14 * DAY : H.gate?.eraseAt;

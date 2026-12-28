@@ -125,6 +125,7 @@ export async function pull(h, env) {
     part('county', async () => {
       const C = String(h.county || '').toUpperCase();
       if (COUNTY[C]) { if (par.state === 'failed' && C !== 'DENVER') return { state: 'failed' }; return { ...(await COUNTY[C](house)), county: C }; }
+      if (FILE[C] && par.state === 'failed') return { state: 'failed' };
       if (FILE[C] && env?.fileRecord) return { ...(await env.fileRecord(C, house)), county: C };
       return { state: 'closed', county: C };
     }),
