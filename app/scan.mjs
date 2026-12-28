@@ -15,7 +15,7 @@ export function scan(dir) {
   const git = (...a) => execFileSync('git', ['-C', dir, ...a], { maxBuffer: 1 << 29 }).toString(), hits = [];
   const look = (where, text) => { for (const line of text.split('\n')) for (const [what, re] of KEY) if (re.test(line) && !FAKE.test(line)) hits.push({ where, what }); };
   for (const f of git('ls-files', '-co', '--exclude-standard').split('\n').filter(Boolean)) if (!/\.png$|package-lock/.test(f)) look('file ' + f, execFileSync('cat', [`${dir}/${f}`], { maxBuffer: 1 << 28 }).toString());
-  let at = '', words = false; for (const line of git('log', '--all', '-p', '-m', '--no-color', '--format=@@commit %h%n%B').split('\n')) if (line.startsWith('@@commit ')) { at = 'history ' + line.slice(9); words = true; } else if (/^diff --/.test(line)) words = false; else if (words || /^\+/.test(line)) look(at, line); // the message, then every added line
+  let at = '', words = false; for (const line of git('log', '--all', '-p', '-m', '--no-color', '--format=@@commit %h%n%B').split('\n')) if (line.startsWith('@@commit ')) { at = 'history ' + line.slice(9); words = true; } else if (/^diff --/.test(line)) words = false; else if (words || /^\+/.test(line)) look(at, words ? line : line.slice(1)); // the message, then every added line without its plus sign
   return hits;
 }
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) { const h = scan(process.argv[2] || '.'); for (const x of h) console.log(`${x.what} in ${x.where}`); console.log(h.length ? `${h.length} found.` : 'No keys found in the files or their history.'); process.exit(h.length ? 1 : 0); }

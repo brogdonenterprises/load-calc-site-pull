@@ -34,7 +34,7 @@ export const type = async (p, a) => { await go(p, 'house'); await p.fill('#q', a
 export const pull = async (p, a) => { await type(p, a); await settled(p); };
 export const settled = async p => { await p.waitForFunction(() => document.querySelector('#go').getAttribute('aria-busy') !== 'true' && (document.querySelector('#head') || document.querySelector('#answer').children.length)); };
 export const go = async (p, t) => { await p.click(`nav [data-tab=${t}]`); if (t === 'catalog') await p.waitForFunction(() => !/Loading/.test(document.querySelector('#rows').textContent)); };
-export const saved = p => p.waitForFunction(() => document.querySelector('#saved').textContent === 'Saved');
+export const saved = p => p.waitForFunction(() => document.querySelector('#saved').textContent === 'Saved').catch(async e => { throw new Error('never saved, it says: ' + await p.textContent('#saved'), { cause: e }); });
 export const see = p => p.evaluate(() => document.querySelector('main').innerText);
 export const house = p => p.evaluate(() => document.querySelector('#head h2')?.textContent || '');
 export const facts = p => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#facts li')].map(l => [l.dataset.fact, { name: l.querySelector('.n').textContent, v: l.querySelector('.v')?.textContent ?? '', sure: !!l.querySelector('.chip.sure'), note: [...l.querySelectorAll('.note')].map(x => x.textContent).join(' ') }])));

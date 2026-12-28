@@ -220,17 +220,17 @@ async function pull(body) {
   } finally { ts.forEach(clearTimeout); if (me === seq) { busy = false; $('#status').textContent = ''; catalog = null; draw(); if (H && !prev) $('#housebox h2')?.scrollIntoView?.({ block: 'start' }); state(); } }
 }
 async function open(id, how = '?open=1', name = '') {
-  const me = ++seq, typed = $('#q').value; busy = false; $('#status').textContent = '';
+  const me = ++seq, typed = $('#q').value, words = `Opening ${name || 'your last house'}…`; busy = false; $('#status').textContent = words; if (tab === 'catalog') fill('#rows', el('p', { role: 'status' }, words));
   try {
     await flush();
     const r = await api('/api/house/' + id + how); if (me !== seq) return;
     take(r.house); result = null; from = ''; if ($('#q').value === typed) $('#q').value = ''; // an address typed while it opened stays
   } catch (e) {
     if (me !== seq) return;
-    if (e.code) { if (await wasErased(id, e) && !erased) result = { gone: true }; if (e.into) return; }
+    if (e.code) { if (await wasErased(id, e) && !erased) result = { gone: true }; if (e.into) return me === seq ? open(e.into, how, name) : undefined; }
     else { net = e.net; const c = get('house'); if (c?.id === id && e.net !== 'signin') { H = c; offlineCopy = true; result = null; } else { if (H && H.id !== id) back = { id: H.id, label: H.label }; H = null; result = { fail: true, reopen: id, name, say: `Couldn't open ${name || 'that house'}. ${WHY[e.net]}.` }; } }
   }
-  if (me === seq) { go('house'); }
+  if (me === seq) { $('#status').textContent = ''; go('house'); }
 }
 async function act(path, opt, done) {
   const id = H?.id, hid = path.split('/')[3] || '';
@@ -556,6 +556,6 @@ setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 60
   if (c?.gate && c.gate.eraseAt <= Date.now()) { c.gate = null; put('house', c); } // only a copy: the server has the real one and its date
   let id = c?.id; try { id = sessionStorage.getItem('lc:open') || id; } catch { /* fine */ }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
-  draw(); if (id) { $('#status').textContent = 'Opening your last house…'; await open(id, '?open=1'); } $('#status').textContent = '';
+  draw(); if (id) await open(id);
   await flush(); await state(); draw(); document.body.dataset.ready = '1';
 })();

@@ -79,7 +79,7 @@ export function parse(typed) {
     if (w.length >= 2) { out.city = c; s = before; }
     break;
   }
-  m = s.match(/\s(?:#|APT\.?|APARTMENT|UNIT|STE\.?|SUITE)\s*#?\s*([A-Z0-9-]+)$/);
+  m = s.match(/\s(?:#|APT\.?|APARTMENT|UNIT|STE\.?|SUITE)\s*(?:#|NO\.?\s*(?=\d))?\s*([A-Z0-9-]+)$/);
   if (m) { out.unit = normUnit(m[1]); s = s.slice(0, m.index).trim(); }
   const b = s.match(/\s(?:BLDG|BUILDING)\.?\s*#?\s*([A-Z0-9-]+)$/);
   if (b) { out.building = b[1]; s = s.slice(0, b.index).trim(); }
@@ -167,7 +167,7 @@ export async function match(typed, { list, dirs }) {
     const near = R.length ? [] : all.filter(r => r.num === p.num && r.frac === p.frac && distance(r.name, p.name) <= (p.name.length > 5 ? 2 : 1) && (!p.type || r.type === p.type) && (!p.city || !r.city || r.city === p.city));
     const opts = houses(near, p);
     if (opts.length) return { ask: { why: 'spelling', say: 'That exact street isn\'t on the state list. Did you mean one of these?', options: opts }, p };
-    if (!R.length) return { missing: true, say: 'Couldn\'t confirm this house on the state address list. Check the spelling, or save it as "not confirmed."', p };
+    if (!R.length && !cut) return { missing: true, say: 'Couldn\'t confirm this house on the state address list. Check the spelling, or save it as "not confirmed."', p };
   }
   if (cut) return { ask: { why: 'toomany', say: 'The state list has more houses at this number than it can send at once, so a look-alike could be missing. Type the whole street name, or save it as "not confirmed."', options: [] }, p };
   const reasons = [];
