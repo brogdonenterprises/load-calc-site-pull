@@ -1,11 +1,12 @@
-// Lines 1 to 83 are the approved list. 101 and up check the causes the outside checkers found.
+// Lines 1 to 83 are the approved list. 101 to 132 check the causes the first outside round found, 133 and up the second.
 // node test/run.mjs [line numbers] [--broken] [--jobs=3]
 // Without --broken: every line on the good copy. With it: every line must FAIL on each of its broken copies.
 import { Ctx, shut } from './kit.mjs';
 import { L as core } from './lines-core.mjs';
 const more = await import('./lines-more.mjs').then(m => m.L).catch(e => { if (e.code !== 'ERR_MODULE_NOT_FOUND') throw e; return {}; });
 import { L as causes } from './lines-causes.mjs';
-const L = { ...core, ...more, ...causes }, a = process.argv.slice(2), broken = a.includes('--broken'), jobs = +(a.find(x => x.startsWith('--jobs='))?.slice(7) || 3), pick = a.filter(x => /^\d+$/.test(x));
+import { L as causes2 } from './lines-causes2.mjs';
+const L = { ...core, ...more, ...causes, ...causes2 }, a = process.argv.slice(2), broken = a.includes('--broken'), jobs = +(a.find(x => x.startsWith('--jobs='))?.slice(7) || 3), pick = a.filter(x => /^\d+$/.test(x));
 const todo = Object.keys(L).filter(n => !pick.length || pick.includes(n)).flatMap(n => (broken ? L[n].bad.map((patch, i) => ({ n, patch, i: i + 1 })) : [{ n }]));
 let clip = Promise.resolve(); // one shared clipboard, so lines that copy take turns
 const CLIP = new Set(['1', '2', '67', '70', '71']);

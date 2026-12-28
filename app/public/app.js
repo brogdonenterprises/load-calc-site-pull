@@ -28,35 +28,62 @@ const unsent = id => get('u:' + id) || { label: '', c: {} };
 const waiting = () => keys('u:').reduce((n, k) => n + Object.keys(get(k)?.c || {}).length, 0);
 const setUnsent = (id, u) => put('u:' + id, Object.keys(u.c).length ? u : null);
 
+const uid = () => Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+/* Each tab keeps its own notes that aren't with a house yet. */
+let TAB = ''; try { TAB = sessionStorage.getItem('lc:tab') || ''; } catch { /* fine */ } TAB ||= uid();
+const draft = () => get('draft:' + TAB), setDraft = v => put('draft:' + TAB, v);
+/* A tab holds a lock while it's open, so notes from a closed tab can be told from notes in another open one. */
+async function claim() {
+  const L = navigator.locks, hold = id => new Promise(ok => { L.request('lc-tab-' + id, { ifAvailable: true }, k => { ok(!!k); return k ? new Promise(() => {}) : undefined; }).catch(() => ok(true)); });
+  if (L && !(await hold(TAB))) { TAB = uid(); await hold(TAB); } // a copied tab starts with the same name
+  try { sessionStorage.setItem('lc:tab', TAB); } catch { /* fine */ }
+  const live = L ? new Set((await L.query()).held.map(k => k.name)) : new Set();
+  for (const k of keys('draft:')) if (k !== 'draft:' + TAB && !live.has('lc-tab-' + k.slice(6))) { const d = get(k); if (d?.v) { if (draft()?.v) park(d); else setDraft(d); } put(k, null); }
+}
+
 /* ---------- state ---------- */
-let H = null, join = null, back = null, mine = 0, tab = 'house', seq = 0, busy = false, net = '', info = null, result = null, undo = null, catalog = null, catErr = '', find = '', map = null, opening = false, offlineCopy = false, erased = null;
-const val = p => { const u = H && unsent(H.id).c[p]; return u ? u.v : H ? H.fields[p]?.v : p === 'notes' ? get('draft')?.v : undefined; };
+let H = null, join = null, back = null, mine = 0, tab = 'house', seq = 0, busy = false, net = '', info = null, result = null, undo = null, catalog = null, catErr = '', find = '', map = null, opening = false, offlineCopy = false, erased = null, skew = null, lost = '', tapAt = -1e9;
+const shown = {}; // what each box on this screen last showed, so words that came from another tab aren't written over unseen
+const saw = () => { for (const b of document.querySelectorAll('[data-path]')) if (b.type !== 'checkbox') shown[b.dataset.path] = b.value; };
+const once = fn => e => { if (e.detail > 1 || performance.now() - tapAt < 500) return; tapAt = performance.now(); fn(e); }; // the next card slides under the finger, so a double tap must not press it too
+const val = p => { const u = H && unsent(H.id).c[p]; return u ? u.v : H ? H.fields[p]?.v : p === 'notes' ? draft()?.v : undefined; };
 const text = p => { const v = val(p); return v === null || v === undefined ? '' : String(v); };
-const clock = (h = H) => Date.now() + (h?.skew || 0); // the server's time, so a wrong clock on this device can't hide or keep a code
-const gate = () => { if (!H) return ''; const u = unsent(H.id).c.gate; if (u) return Date.now() - u.at < 14 * DAY ? u.v : ''; return H.gate && H.gate.eraseAt > clock() ? H.gate.v : ''; };
-const norm = s => String(s || '').toUpperCase().replace(/[^A-Z0-9/#]+/g, ' ').trim();
-const parked = () => get('parked') || [], park = L => put('parked', L.length ? L : null); // notes typed for one address when another was pulled
+const clock = (h = H) => Date.now() + (skew ?? h?.skew ?? 0); // the server's time, so a wrong clock on this device can't hide or keep a code
+const gate = () => { if (!H) return ''; const u = unsent(H.id).c.gate; if (u) return clock() - u.at < 14 * DAY ? u.v : ''; return H.gate && H.gate.eraseAt > clock() ? H.gate.v : ''; };
+const norm = s => String(s || '').replace(/½/g, ' 1/2 ').replace(/¼/g, ' 1/4 ').replace(/¾/g, ' 3/4 ').toUpperCase().replace(/[^A-Z0-9/#]+/g, ' ').trim();
+const parked = () => get('parked') || [], park = d => put('parked', [...parked(), { ...d, id: uid() }]), unpark = id => { const L = parked().filter(d => d.id !== id); put('parked', L.length ? L : null); }; // notes typed for one address when another was pulled
 
 function set(path, v) {
-  if (!H) { put('draft', v ? { v, at: Date.now(), for: get('draft')?.for || $('#q').value.trim() } : null); return status(); }
-  const u = unsent(H.id), ver = path === 'gate' ? H.gate?.ver || 0 : H.fields[path]?.ver || 0;
-  u.label = H.label; u.c[path] = { v, ver: u.c[path]?.ver ?? ver, at: Date.now(), n: (u.c[path]?.n || 0) + 1, clash: u.c[path]?.clash, sent: u.c[path]?.sent };
-  const was = document.querySelector('.refused'); setUnsent(H.id, u); if (was) drawNotices(); status(); later(500);
+  if (!H) { setDraft(v ? { v, at: Date.now(), for: draft()?.for || lost || $('#q').value.trim() } : null); return status(); }
+  const u = unsent(H.id), was = u.c[path], ver = was?.ver ?? (path === 'gate' ? H.gate?.ver || 0 : H.fields[path]?.ver || 0), now = path === 'gate' ? gate() : text(path);
+  // Another tab changed this box and this one was still showing the old words: keep both, and ask.
+  const other = typeof v === 'string' && !was?.clash && shown[path] !== undefined && now && now !== shown[path] && now !== v ? { v: now, ver, here: true, at: was?.at } : was?.clash;
+  u.label = H.label; u.c[path] = { v, ver, at: clock(), n: uid(), clash: other, sent: was?.sent }; if (typeof v === 'string') shown[path] = v;
+  const flag = document.querySelector('.refused'); setUnsent(H.id, u); if (flag || (other && !was?.clash)) drawNotices(); status(); later(500);
 }
 /* ---------- talking to the server ---------- */
-async function api(path, { method = 'GET', body, wait = 15000, signal } = {}) {
+async function api(path, { method = 'GET', body, wait = 15000, signal, step } = {}) {
   let r;
-  try { r = await fetch(path, { method, redirect: 'manual', cache: 'no-store', headers: method === 'GET' ? {} : { 'content-type': 'application/json', 'x-load-calc': '1' }, body: method === 'GET' ? undefined : JSON.stringify(body || {}), signal: signal || AbortSignal.timeout(wait) }); }
+  try { r = await fetch(path, { method, redirect: 'manual', cache: 'no-store', headers: method === 'GET' ? {} : { 'content-type': 'application/json', 'x-load-calc': '1', ...(step ? { 'x-steps': '1' } : {}) }, body: method === 'GET' ? undefined : JSON.stringify(body || {}), signal: signal || AbortSignal.timeout(wait) }); }
   catch { throw { net: navigator.onLine === false ? 'offline' : 'down' }; }
   if (r.type === 'opaqueredirect' || r.status === 401 || r.status === 403) throw { net: 'signin' };
   if (r.status === 429) throw { net: 'limit' };
   if (r.status === 503) throw { net: 'off' };
   if (r.status >= 500) throw { net: 'server' };
   if (r.status === 413) throw { code: 413 };
-  const j = await r.json().catch(() => null);
+  const steps = /ndjson/.test(r.headers.get('content-type') || ''); let code = r.status, j = null;
+  try {
+    if (steps) { // a pull says which step it's on, then gives its answer
+      const read = r.body.getReader(), dec = new TextDecoder(); let s = '';
+      for (;;) { const { done, value } = await read.read(); s += dec.decode(value || new Uint8Array(), { stream: !done }); const L = s.split('\n'); s = L.pop(); for (const l of L) { const x = JSON.parse(l); if (x.step) step?.(x.step); else ({ status: code, body: j } = x); } if (done) break; }
+      if (!j) throw 0;
+    } else j = await r.json();
+  } catch (e) { if (steps || e?.name === 'TimeoutError') throw { net: navigator.onLine === false ? 'offline' : 'down' }; }
   if (!j) throw { net: 'signin' };
-  net = '';
-  if (!r.ok) throw { code: r.status, ...j };
+  if (code === 429) throw { net: 'limit' };
+  if (code >= 500) throw { net: 'server' };
+  net = ''; const at = j.now || j.house?.now; if (at) skew = at - Date.now();
+  if (code >= 400) throw { code, ...j };
   return j;
 }
 const WHY = { offline: 'No signal', down: 'Can\'t reach the app\'s server', signin: 'You\'re signed out', limit: 'Today\'s free limit is used up', off: 'The app is turned off', server: 'The app\'s server had a problem' };
@@ -82,6 +109,7 @@ async function flush() {
             if (r.refused?.includes(p) && n && n.n === c.n) n.refused = true;
             if (!f) continue;
             if (H?.id === id && !(H.fields[p]?.ver > f.ver)) H.fields[p] = f;
+            const kept = get('house'); if (H?.id !== id && kept?.id === id && !(kept.fields[p]?.ver > f.ver)) { kept.fields[p] = f; put('house', kept); } // "Back to" opens this copy
             if (!n) continue;
             if (clash.has(p)) n.clash = { v: clash.get(p).theirs, ver: clash.get(p).ver };
             else if (n.n === c.n) delete now.c[p]; else n.ver = f.ver;
@@ -89,10 +117,11 @@ async function flush() {
           setUnsent(id, now); if (H?.id === id) { H.opened = Date.now(); H.warned = null; keep(); } if (r.clashes.length || r.refused?.length) draw();
         }
         if (g && !g.clash && !g.refused) {
-          if (Date.now() - g.at >= 14 * DAY) { const n = unsent(id); delete n.c.gate; setUnsent(id, n); continue; }
-          const r = await api('/api/house/' + id + '/gate', { method: 'PUT', body: { v: g.v, ver: g.ver, age: Date.now() - g.at } }), n = unsent(id);
+          if (skew === null) await api('/api/state'); // the server's clock decides, not this device's
+          if (clock() - g.at >= 14 * DAY) { const n = unsent(id); delete n.c.gate; setUnsent(id, n); continue; }
+          const r = await api('/api/house/' + id + '/gate', { method: 'PUT', body: { v: g.v, ver: g.ver, age: clock() - g.at } }), n = unsent(id);
           mine++;
-          if (r.clash && n.c.gate) n.c.gate.clash = { v: r.clash.theirs, ver: r.clash.ver };
+          if (r.clash && n.c.gate) n.c.gate.clash = { v: r.clash.theirs, ver: r.clash.ver, at: r.clash.eraseAt - 14 * DAY };
           else { if (H?.id === id) { H.gate = r.gate; keep(); } if (n.c.gate?.n === g.n) delete n.c.gate; else if (n.c.gate) n.c.gate.ver = r.gate?.ver || 0; }
           setUnsent(id, n); if (r.clash) draw();
         }
@@ -108,20 +137,21 @@ async function flush() {
 function keep() { if (!H || leaving) return; put('house', H); try { sessionStorage.setItem('lc:open', H.id); } catch { /* fine */ } }
 /* The server no longer has this record: erased, joined to its confirmed house, or not known at all. True once it's dealt with here. */
 async function wasErased(id, e = {}) {
-  const u = unsent(id), saved = get('house');
+  const u = unsent(id), saved = get('house'), name = H?.id === id ? H.label : ''; if (back?.id === id) back = null;
   if (e.into) { // joined: work typed here goes on to the confirmed house
     const n = unsent(e.into); n.label = n.label || u.label;
-    for (const [p, c] of Object.entries(u.c)) if (!n.c[p]) n.c[p] = c; else if (p === 'notes' && n.c[p].v !== c.v) { n.c[p].v += '\n' + c.v; n.c[p].n++; }
+    for (const [p, c] of Object.entries(u.c)) if (!n.c[p]) n.c[p] = c; else if (n.c[p].v !== c.v) { if (p === 'notes') n.c[p].v += '\n' + c.v; else n.c[p].clash ??= { v: c.v, ver: n.c[p].ver, here: true, at: c.at }; n.c[p].n = uid(); } // two answers for one box: he picks
     setUnsent(e.into, n); setUnsent(id, { c: {} }); if (saved?.id === id) put('house', null);
     if (H?.id === id) { H = null; await open(e.into); } return false;
   }
   if (e.code === 404 && saved?.id === id) { // not on the erase list, so what this device still has is offered back
-    for (const [p, f] of Object.entries(saved.fields)) if (!u.c[p] && f.v !== null && f.v !== '' && f.v !== false) u.c[p] = { v: f.v, ver: 0, at: Date.now(), n: 1 };
+    for (const [p, f] of Object.entries(saved.fields)) if (!u.c[p] && f.v !== null && f.v !== '' && f.v !== false) u.c[p] = { v: f.v, ver: 0, at: clock(), n: uid() };
     u.label = u.label || saved.label; setUnsent(id, u);
   }
   if (saved?.id === id) put('house', null);
   if (Object.keys(u.c).length) { if (!erased || erased.id !== id) erased = { id, u, lost: e.code === 404 }; }
   else setUnsent(id, { c: {} });
+  if (name) lost = name; // words he keeps typing were meant for that house
   if (H?.id === id) { H = null; result = Object.keys(u.c).length ? null : { gone: true }; }
   draw(); return true;
 }
@@ -130,19 +160,20 @@ async function rescue() {
   u.token = u.token || Array.from(crypto.getRandomValues(new Uint8Array(12)), x => x.toString(16).padStart(2, '0')).join(''); put('u:' + e.id, u); // the same token on a second try finds the same new record
   try {
     const r = await api('/api/unconfirmed', { method: 'POST', body: { typed: u.label || 'Saved notes', rescue: u.token } }), n = unsent(r.house.id); n.label = r.house.label;
-    for (const [p, c] of Object.entries(unsent(e.id).c)) n.c[p] = { v: c.v, ver: (p === 'gate' ? r.house.gate : r.house.fields[p])?.ver || 0, at: c.at, n: 1 };
+    for (const [p, c] of Object.entries(unsent(e.id).c)) n.c[p] = { v: c.v, ver: (p === 'gate' ? r.house.gate : r.house.fields[p])?.ver || 0, at: c.at, n: uid() };
     setUnsent(r.house.id, n); setUnsent(e.id, { c: {} }); erased = null; catalog = null; if (me === seq) { take(r.house); result = null; } flush();
   } catch (x) { if (x.net) net = x.net; say('Not saved', (WHY[x.net] || x.say || 'Try again') + '. Your changes are still here.'); }
   draw();
 }
 function status() {
+  if (leaving) return;
   const n = waiting(), s = $('#saved'), no = keys('u:').some(k => Object.values(get(k)?.c || {}).some(c => c.refused));
   let t = H ? 'Saved' : '', bad = false;
   if (refuses) { t = 'This device won\'t save. Keep this page open, and copy your notes out.'; bad = true; }
   else if (no) { t = 'Not saved. Something typed can\'t be saved. See the note on the page.'; bad = true; }
   else if (n && net) { t = `Not saved. ${WHY[net]}. Not sent yet: ${n}`; bad = true; }
   else if (n) { t = `Not sent yet: ${n}`; }
-  else if (!H && get('draft')) t = 'Notes kept on this device until you pull a house';
+  else if (!H && draft()) t = 'Notes kept on this device until you pull a house';
   else if (offlineCopy) t = 'Saved copy, no signal';
   s.className = bad ? 'bad' : ''; const show = [t]; if (net === 'signin') show.push(' ', el('a', { href: '/', id: 'signin' }, 'Sign in again')); fill(s, ...show);
   $('#go').setAttribute('aria-busy', busy); $('#go').textContent = busy ? 'Pulling' : 'Pull'; count();
@@ -150,11 +181,11 @@ function status() {
 /* ---------- house ---------- */
 const skewed = h => { h.skew = h.now ? h.now - Date.now() : 0; return h; };
 function take(h, { fresh, words = asked } = {}) {
-  H = skewed(h); back = null; offlineCopy = false; erased = erased?.id === h.id ? null : erased;
+  H = skewed(h); back = null; lost = ''; offlineCopy = false; erased = erased?.id === h.id ? null : erased;
   if (fresh) { // notes typed before the pull go to the house that was pulled
-    const d = get('draft');
-    if (d?.v && norm(d.for) !== norm(words)) { park([...parked(), d]); put('draft', null); } // typed for another address, so he's asked
-    else if (d?.v) { const was = text('notes'); set('notes', was && was !== d.v ? was + '\n' + d.v : d.v); put('draft', null); }
+    const d = draft();
+    if (d?.v && norm(d.for) !== norm(words)) { park(d); setDraft(null); } // typed for another address, so he's asked
+    else if (d?.v) { const was = text('notes'); set('notes', was && was !== d.v ? was + '\n' + d.v : d.v); setDraft(null); }
   }
   keep(); undo = null;
 }
@@ -165,17 +196,19 @@ async function pull(body) {
   $('#qerr').hidden = true;
   if (!q && !body?.again) { $('#qerr').textContent = 'Type an address first: house number, street and city.'; $('#qerr').hidden = false; $('#q').setAttribute('aria-invalid', 'true'); $('#q').focus(); return; }
   $('#q').removeAttribute('aria-invalid');
-  const dr = get('draft'), words = body?.q || q;
-  if (dr?.v && !body?.again) { if (!dr.for) put('draft', { ...dr, for: words }); else if (norm(dr.for) !== norm(words)) { park([...parked(), dr]); put('draft', null); } }
+  const dr = draft(), words = body?.q || q;
+  // Notes typed just before this pull go with it. Older ones, or ones for another address, are set aside and he's asked.
+  if (dr?.v && !body?.again) { if (!dr.for && Date.now() - dr.at < 30 * 60e3) setDraft({ ...dr, for: words }); else if (norm(dr.for) !== norm(words)) { park(dr); setDraft(null); } }
   asked = q; const last = H, prev = body?.again ? H : null;
   // The house being left still gets its unsent changes. One that's about to be joined to a confirmed house waits for them.
   if (['old', 'unconfirmed'].includes(last?.status)) await flush(); else flush();
-  if (!prev) { back = last || back; clear(true); draw(); } // the last house stays on the device until the server answers
+  if (me !== seq) return; // he went somewhere else while it was saving
+  if (!prev) { back = last ? { id: last.id, label: last.label } : back; clear(true); draw(); } // the last house stays on the device until the server answers
   join = null; busy = true; status();
-  const steps = [[0, 'Step 1 of 3: finding the house on the state address list'], [2500, 'Step 2 of 3: checking the lot, city limits and building'], [7000, 'Step 3 of 3: waiting on the county\'s records'], [15000, 'Still waiting on the county. Up to a minute.']];
-  const ts = steps.map(([ms, t]) => setTimeout(() => { if (me === seq) $('#status').textContent = t; }, ms));
+  const STEP = { 1: 'Step 1 of 3: finding the house on the state address list', 2: 'Step 2 of 3: checking the lot, city limits and building', 3: 'Step 3 of 3: waiting on the county\'s records' }; let on = 1;
+  const step = n => { on = n; if (me === seq) $('#status').textContent = STEP[n]; }, ts = [setTimeout(() => { if (me === seq) $('#status').textContent = STEP[on] + '. It\'s slow today. This can take up to a minute.'; }, 15000)]; step(1); // the server says when each step starts
   try {
-    const r = await api('/api/pull', { method: 'POST', wait: 90000, body: { q, from: from || undefined, ...body } });
+    const r = await api('/api/pull', { method: 'POST', wait: 90000, step, body: { q, from: from || undefined, ...body } });
     if (me !== seq) return;
     if (!prev) { back = null; put('house', null); try { sessionStorage.removeItem('lc:open'); } catch { /* fine */ } }
     if (r.house) { from = ''; take(r.house, { fresh: !prev, words }); join = r.join ? { ...r.join, into: r.house.id } : null; result = r.failed ? { say: r.failed } : r.failedParts?.length && r.again ? { say: 'The new pull didn\'t get everything. Older facts are still here with their dates.' } : null; }
@@ -186,22 +219,23 @@ async function pull(body) {
     else if (e.code === 410 || e.code === 404) await wasErased(prev?.id || '', e); else result = { fail: true, q, say: e.say || 'Something went wrong. Try again.' };
   } finally { ts.forEach(clearTimeout); if (me === seq) { busy = false; $('#status').textContent = ''; catalog = null; draw(); if (H && !prev) $('#housebox h2')?.scrollIntoView?.({ block: 'start' }); state(); } }
 }
-async function open(id, how = '?open=1') {
-  const me = ++seq; busy = false; $('#status').textContent = '';
+async function open(id, how = '?open=1', name = '') {
+  const me = ++seq, typed = $('#q').value; busy = false; $('#status').textContent = '';
   try {
     await flush();
     const r = await api('/api/house/' + id + how); if (me !== seq) return;
-    take(r.house); result = null; from = ''; $('#q').value = '';
+    take(r.house); result = null; from = ''; if ($('#q').value === typed) $('#q').value = ''; // an address typed while it opened stays
   } catch (e) {
     if (me !== seq) return;
     if (e.code) { if (await wasErased(id, e) && !erased) result = { gone: true }; if (e.into) return; }
-    else { net = e.net; const c = get('house'); if (c?.id === id && e.net !== 'signin') { H = c; offlineCopy = true; result = null; } else { result = { fail: true, reopen: id, say: `Couldn't open that house. ${WHY[e.net]}.` }; } }
+    else { net = e.net; const c = get('house'); if (c?.id === id && e.net !== 'signin') { H = c; offlineCopy = true; result = null; } else { if (H && H.id !== id) back = { id: H.id, label: H.label }; H = null; result = { fail: true, reopen: id, name, say: `Couldn't open ${name || 'that house'}. ${WHY[e.net]}.` }; } }
   }
   if (me === seq) { go('house'); }
 }
 async function act(path, opt, done) {
-  const id = H?.id;
-  try { const r = await api(path, opt); mine++; done(r); } catch (e) { if (e.net) net = e.net; if (e.code === 410 && id && path.includes(id)) await wasErased(id, e); say('That didn\'t work', e.say || (e.net === 'down' || e.net === 'server' ? WHY[e.net] + ', so it may have gone through anyway. Look before you try again.' : e.net ? WHY[e.net] + '. Nothing changed.' : 'Nothing changed. Try again.')); }
+  const id = H?.id, hid = path.split('/')[3] || '';
+  try { const r = await api(path, opt); mine++; done(r); } catch (e) { if (e.net) net = e.net; if (e.code === 410 && id && path.includes(id)) await wasErased(id, e);
+    if (e.code === 410 && !e.into && hid) { if (back?.id === hid) back = null; say('Already erased', 'That one was erased before you tapped. Nothing else changed.'); } else say('That didn\'t work', e.say || (e.net === 'down' || e.net === 'server' ? WHY[e.net] + ', so it may have gone through anyway. Look before you try again.' : e.net ? WHY[e.net] + '. Nothing changed.' : 'Nothing changed. Try again.')); }
   catalog = null; draw(); state();
 }
 async function saveUnconfirmed(typed) {
@@ -222,26 +256,29 @@ function dialog(title, body, buttons) {
   if (!d.open) d.showModal(); return d;
 }
 const say = (t, b) => dialog(t, [el('p', {}, b)], [['OK', null, 'main']]);
-const left = () => { const ck = CHECK.flatMap(g => g[1]).filter(([id]) => val('ck.' + id) !== true).length; return { ck, all: CHECK.flatMap(g => g[1]).length, m: boxes().filter(b => !text(b.path).trim()).length }; };
+const left = () => { const ck = CHECK.flatMap(g => g[1]).filter(([id]) => val('ck.' + id) !== true).length; return { ck, all: CHECK.flatMap(g => g[1]).length, m: boxes().filter(b => !text(b.path).trim() || Number.isNaN(number(text(b.path)))).length }; };
 const contents = () => [text('notes').trim() && 'your notes', many(left().all - left().ck, 'check'), many(boxes(true).filter(b => text(b.path).trim()).length, 'measurement'), many(H.pulls.length, 'dated pull'), gate() && 'the gate code'].filter(Boolean).join(', ');
 function askDelete() {
   if (H.hold) return say('This house is on Hold', 'Lift the Hold first. Nothing was erased.');
-  const id = H.id;
-  dialog(`Erase ${H.label}?`, [el('p', {}, `This erases ${contents()}, on every device. It can't be undone.`), el('p', {}, 'Backups can hold a copy for up to 30 more days.')], [['Keep it', null, ''], ['Erase this house', () => { act('/api/house/' + id, { method: 'DELETE' }, () => { setUnsent(id, { c: {} }); if (H?.id === id) clear(); result = { gone: true }; }); }, 'danger']]);
+  const id = H.id, names = new Set([H.label, ...(H.searches || []).map(s => s.typed)].map(norm)), aside = parked().filter(d => names.has(norm(d.for)));
+  dialog(`Erase ${H.label}?`, [el('p', {}, `This erases ${contents()}, on every device. It can't be undone.`), aside.length ? [el('p', {}, 'It also throws away the notes set aside for this address:'), aside.map(d => el('div', { class: 'quote' }, d.v))] : null, el('p', {}, 'Backups can hold a copy for up to 30 more days.')], [['Keep it', null, ''], ['Erase this house', () => { act('/api/house/' + id, { method: 'DELETE' }, () => { setUnsent(id, { c: {} }); for (const d of aside) unpark(d.id); if (back?.id === id) back = null; if (names.has(norm($('#q').value))) $('#q').value = ''; if (H?.id === id) clear(); result = { gone: true }; }); }, 'danger']]);
 }
-function askDeleteAll() {
+async function askDeleteAll() {
+  try { catalog = (await api('/api/list')).list; } catch (e) { if (e.net) net = e.net; status(); return say('Nothing was erased', `The catalog couldn't load, so there's nothing to show you first. ${WHY[e.net] || 'Try again'}.`); } // always asks about what's there now
+  const aside = [...parked(), ...keys('draft:').map(get)].filter(d => d?.v);
   const box = el('input', { type: 'text', id: 'eraseword', autocomplete: 'off', autocapitalize: 'characters', 'aria-describedby': 'eraseerr' }), held = (catalog || []).filter(h => h.hold), err = el('p', { class: 'err', id: 'eraseerr', hidden: true }, 'Type the word ERASE to go ahead.');
-  dialog('Erase the whole catalog?', [el('p', {}, `This erases ${many((catalog || []).length - held.length, 'record')} with all notes, checks and measurements, on every device. It can't be undone.`), held.length ? el('p', {}, 'On Hold, so they stay: ' + held.map(h => h.label).join('; ')) : null, el('p', {}, 'Backups can hold a copy for up to 30 more days.'), el('label', { for: 'eraseword' }, 'Type ERASE'), box, err],
-    [['Keep everything', null, ''], ['Erase everything', () => { if (box.value.trim().toUpperCase() !== 'ERASE') { err.hidden = false; box.focus(); return false; } act('/api/all', { method: 'DELETE', body: { confirm: 'DELETE ALL' } }, r => {
-      const ids = new Set(r.held.map(h => h.id)); for (const k of keys('u:')) if (!ids.has(k.slice(2))) put(k, null); if (H && !ids.has(H.id)) clear(); const s = get('house'); if (s && !ids.has(s.id)) put('house', null);
+  dialog('Erase the whole catalog?', [el('p', {}, `This erases ${many((catalog || []).length - held.length, 'record')} with all notes, checks and measurements, on every device. It can't be undone.`), held.length ? el('p', {}, 'On Hold, so they stay: ' + held.map(h => h.label).join('; ')) : null, aside.length ? el('p', {}, `It also throws away ${many(aside.length, 'note')} on this device that ${aside.length === 1 ? 'isn\'t' : 'aren\'t'} with a house yet.`) : null, el('p', {}, 'Backups can hold a copy for up to 30 more days.'), el('label', { for: 'eraseword' }, 'Type ERASE'), box, err],
+    [['Keep everything', null, ''], ['Erase everything', () => { if (box.value.trim().toUpperCase() !== 'ERASE') { err.hidden = false; box.focus(); return false; } act('/api/all', { method: 'DELETE', body: { confirm: 'DELETE ALL', count: catalog.length - held.length, held: held.map(h => h.id) } }, r => {
+      const ids = new Set(r.held.map(h => h.id)); for (const k of keys('u:')) if (!ids.has(k.slice(2))) put(k, null); for (const k of keys('draft:')) put(k, null); put('parked', null); erased = null; $('#q').value = ''; if (back && !ids.has(back.id)) back = null; if (H && !ids.has(H.id)) clear(); const s = get('house'); if (s && !ids.has(s.id)) put('house', null);
       setTimeout(() => say('Erased', `${many(r.erased, 'record')} erased. ${r.held.length ? 'Still here because of a Hold: ' + r.held.map(h => h.label).join('; ') + '. ' : ''}Backups last up to 30 more days.`), 50);
     }); }, 'danger']]);
 }
 function signOut() {
-  const n = waiting() + (get('draft') ? 1 : 0) + parked().length;
+  const n = waiting() + keys('draft:').length + parked().length;
   const out = async () => {
     try { await api('/api/state', { wait: 8000 }); } catch (e) { if (['offline', 'down', 'server'].includes(e.net)) return say('Still signed in', WHY[e.net] + ', so you can\'t sign out yet. Nothing was cleared. Lock the screen until you can.'); }
-    leaving = true; tabs?.postMessage('out'); for (const k of keys('')) put(k, null); try { sessionStorage.clear(); for (const c of await caches.keys()) await caches.delete(c); for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch { /* fine */ } location.href = '/cdn-cgi/access/logout'; };
+    leaving = true; tabs?.postMessage('out'); for (const k of keys('')) put(k, null); H = null; map?.remove(); for (const e of document.querySelectorAll('input,textarea')) e.value = ''; document.body.replaceChildren(el('main', {}, el('p', {}, 'Signing out…'))); // nothing left for the Back button to show
+    try { sessionStorage.clear(); for (const c of await caches.keys()) await caches.delete(c); for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch { /* fine */ } location.href = '/cdn-cgi/access/logout'; };
   if (!n) return out();
   dialog('You have work that isn\'t saved', [el('p', {}, `${many(n, 'change')} on this device ${n === 1 ? 'hasn\'t' : 'haven\'t'} been sent. Signing out throws ${n === 1 ? 'it' : 'them'} away.`)], [['Stay signed in', null, 'main'], ['Sign out and lose it', () => { out(); }, 'danger']]);
 }
@@ -252,7 +289,7 @@ function summary() {
   add('LOAD CALC SITE PULL', H.label, F ? 'Pulled ' + date(F.when) : 'Address not confirmed. No records pulled.', 'Not a safety inspection. Check these facts another way before you rely on them.', '');
   if (H.status !== 'found') add('CHECK THE HOUSE: this address isn\'t confirmed.', '');
   if (old.size) add('SOME FACTS ARE FROM AN OLDER PULL', ...H.old.map(o => `- ${PART[o.part]}: from ${date(o.at)}. The pull on ${date(o.tried)} couldn't load it.`), '');
-  if (sure.length) add('SURE, FROM PUBLIC RECORDS', ...sure.map(l => `- ${l.name}: ${l.value}${l.note ? ` (${l.note})` : ''}`), '');
+  if (sure.length) add('SURE, FROM PUBLIC RECORDS', ...sure.map(l => `- ${l.name}: ${l.value}${l.note ? ` (${l.note})` : ''}${differs(l) ? `  <- YOU TYPED ${text('t.' + l.id).trim()}. THEY DON'T MATCH, SO CHECK` : ''}`), '');
   if (un.length) add('NOT SURE, CHECK ON SITE', ...un.map(l => `- ${l.name}: ${l.value}${l.note ? ` (${l.note})` : ''}`), '');
   const two = Object.entries(unsent(H.id).c).filter(([p, c]) => c.clash && p !== 'gate');
   if (two.length) add('CHANGED ON TWO DEVICES, NOT SETTLED YET', ...two.map(([p, c]) => `- ${nameOf(p)}: this device has "${show(c.v)}", the other has "${show(c.clash.v)}"`), '');
@@ -270,18 +307,26 @@ function summary() {
   if (F) add(credit(F.when));
   return L.join('\n').trim();
 }
+const plainWords = s => String(s).toLowerCase().replace(/,(?=\d{3})/g, '').replace(/sq\s*ft|square feet/g, '').trim();
+const differs = l => { const a = plainWords(text('t.' + l.id)), b = plainWords(l.value); return !!a && a !== b && !(/^[\d.]+$/.test(a) && +a === +b); };
 const credit = t => `State of Colorado Public addresses were accessed on ${date(t)} from https://gis.colorado.gov/public/rest/services/Address_and_Parcel. Buildings: FEMA USA Structures. Photo: USGS.`;
 function permitLines(P) {
   const start = 'Denver\'s online records start June 7, 2015.';
   if (P.state === 'failed') return ['Permits couldn\'t load.'];
   if (P.state === 'closed') return ['This app can only read Denver\'s permits. Use the permit office.'];
   if (P.state === 'none') return ['None on file under this address. ' + start + ' Older ones and some mechanical permits may be missing.'];
-  return [start, ...P.list.map(p => `${p.on ? date(p.on) : 'No date'}: ${p.kind || 'Permit'}, ${p.id}${p.unit ? ', unit ' + p.unit : ''}. ${p.canceled ? 'Canceled ' + date(p.canceled) + '.' : p.final ? 'Final ' + date(p.final) + '.' : 'No final date on file.'}`)];
+  return [start, ...(P.more ? ['The city\'s list was cut off, so there may be more permits than these.'] : []), ...P.list.map(p => `${p.on ? date(p.on) : 'No date'}: ${p.kind || 'Permit'}, ${p.id}${p.unit ? ', unit ' + p.unit : ''}. ${p.canceled ? 'Canceled ' + date(p.canceled) + '.' : p.final ? 'Final ' + date(p.final) + '.' : 'No final date on file.'}`)];
+}
+/* The code can be typed a little differently in the notes, like "44 71" or "4471#", so only its letters and digits count. */
+function codeIn(code) {
+  const bare = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, ''), all = bare(code), digits = all.replace(/\D/g, ''), look = [all, digits].filter(x => x.length > 2);
+  const typed = [...text('notes').split('\n'), ...Object.keys({ ...TYPE, ...EXTRA }).map(k => text('t.' + k)), ...boxes(true).map(b => text(b.path)), ...Object.values(unsent(H.id).c).map(c => c.clash?.v)].filter(x => typeof x === 'string');
+  return !!all && typed.some(s => (look.length ? look.some(x => bare(s).includes(x)) : s.toLowerCase().split(/[^a-z0-9]+/).includes(all)));
 }
 function showCopy() {
   const t = summary(), box = el('textarea', { id: 'sumtext', readonly: true, 'aria-label': 'Summary to copy' }), out = el('p', { role: 'status', id: 'copied' }); box.value = t;
-  const code = gate().trim(), slip = code.length > 2 && t.toLowerCase().includes(code.toLowerCase());
-  dialog('Copy summary', [slip ? el('p', { class: 'err', id: 'slip' }, 'The gate code is also typed somewhere in this copy, such as your notes. Take it out before you share this.') : null, el('p', { class: 'small' }, 'This is everything that gets copied.' + (code && !slip ? ' The gate code is left out.' : '')), box, out], [['Close', null, ''], ['Copy', () => {
+  const code = gate().trim(), slip = codeIn(code);
+  dialog('Copy summary', [slip ? el('p', { class: 'err', id: 'slip' }, 'The gate code looks like it\'s also typed somewhere in this copy, such as your notes. Take it out before you share this.') : null, el('p', { class: 'small' }, 'This is everything that gets copied.' + (code && !slip ? ' The gate code box is left out.' : '')), box, out], [['Close', null, ''], ['Copy', () => {
     const ok = () => { out.textContent = 'Copied.'; }, no = () => { box.focus(); box.select(); let done = false; try { done = document.execCommand('copy'); } catch { /* fine */ } out.textContent = done ? 'Copied.' : 'This device blocked copying. The text is selected, so press and hold it, then tap Copy.'; };
     if (navigator.clipboard?.writeText) navigator.clipboard.writeText(t).then(ok, no); else no(); return false;
   }, 'main', { id: 'docopy' }]]);
@@ -295,9 +340,10 @@ function boxes(every) {
   for (const [g, L] of WHOLE) for (const [k, n, unit, lo, hi, stop] of L) out.push({ path: 'm.' + k, group: g, name: n, full: n, unit, lo, hi, stop });
   return out;
 }
+const number = v => { v = String(v).trim(); return /^-?(\d+|\d{1,3}(,\d{3})+)?(\.\d+)?$/.test(v) && /\d/.test(v) ? +v.replace(/,/g, '') : NaN; };
 function odd(b, v) {
   v = String(v).trim(); if (!v) return '';
-  const n = /^-?(\d+|\d{1,3}(,\d{3})+)?(\.\d+)?$/.test(v) && /\d/.test(v) ? +v.replace(/,/g, '') : NaN;
+  const n = number(v);
   if (Number.isNaN(n)) return `"${v}" isn't a plain number. Type only the number, like ${b.lo > 1 ? b.lo * 2 : 24}.`;
   if (n < b.lo || n > b.hi) return `${v} ${b.unit} looks off. Most are ${b.lo} to ${b.hi}. Check it, or leave it if it's right.`;
   return '';
@@ -312,32 +358,42 @@ function field(b) {
 /* ---------- drawing ---------- */
 const chip = (c, t) => el('span', { class: 'chip ' + c }, t);
 function drawNotices() {
+  if (leaving) return;
   const out = [];
-  if (erased) { const u = unsent(erased.id); out.push(el('div', { class: 'card bad', id: 'erasedcard' }, el('h2', {}, erased.lost ? 'The app doesn\'t have this house anymore' : 'This house was erased on another device'), el('p', {}, erased.lost ? `${u.label}. It isn't on the erased list either, so something may have gone wrong. This device still has:` : `${u.label}. These changes were never sent:`), el('div', { class: 'quote' }, Object.entries(u.c).map(([p, c]) => `${nameOf(p)}: ${c.v === true ? 'checked' : c.v === false ? 'not checked' : c.v}`).join('\n')),
-    el('div', { class: 'row end' }, btn('Throw them away', () => { setUnsent(erased.id, { c: {} }); erased = null; draw(); }, 'danger'), btn('Save as a new record', rescue, 'main')))); }
-  for (const k of keys('u:')) { const id = k.slice(2), u = get(k); for (const [p, c] of Object.entries(u?.c || {})) if (c.clash) out.push(el('div', { class: 'card warn clash' }, el('h2', {}, 'Changed on two devices'), el('p', {}, `${nameOf(p)}, ${u.label}. Which one do you want?`),
-    el('div', { class: 'two' }, el('div', {}, el('h3', {}, 'This device'), el('div', { class: 'quote' }, show(c.v))), el('div', {}, el('h3', {}, 'The other device'), el('div', { class: 'quote' }, show(c.clash.v)))),
-    el('div', { class: 'row' }, btn('Use this device\'s', () => settle(id, p, c.v)), btn('Use the other one', () => settle(id, p, c.clash.v)), p === 'notes' ? btn('Keep both', () => settle(id, p, c.clash.v + '\n' + c.v), 'main') : null))); }
-  if (info?.soon?.length) out.push(el('div', { class: 'card warn', id: 'sooncard' }, el('h2', {}, `${many(info.soon.length, 'house')} will erase soon`), el('p', { class: 'small' }, 'You haven\'t opened these in almost 3 years. Opening one keeps it.'), el('ul', { class: 'list' }, info.soon.map(h => el('li', {}, el('div', { class: 'row' }, el('span', {}, `${h.label}, erases ${date(h.due)}`), btn('Keep', () => act(`/api/house/${h.id}/keep`, { method: 'POST', body: {} }, () => {}), 'main')))))));
+  if (erased) { const u = unsent(erased.id); out.push(el('div', { class: 'card bad', id: 'erasedcard' }, el('h2', {}, erased.lost ? 'The app doesn\'t have this house anymore' : 'This house was erased on another device, or its 3 years ran out'), el('p', {}, erased.lost ? `${u.label}. It isn't on the erased list either, so something may have gone wrong. This device still has:` : `${u.label}. These changes were never sent:`), el('div', { class: 'quote' }, Object.entries(u.c).map(([p, c]) => `${nameOf(p)}: ${c.v === true ? 'checked' : c.v === false ? 'not checked' : c.v}`).join('\n')),
+    el('div', { class: 'row end' }, btn('Throw them away', once(() => { setUnsent(erased.id, { c: {} }); erased = null; draw(); }), 'danger'), btn('Save as a new record', once(rescue), 'main')))); }
+  expire();
+  for (const k of keys('u:')) { const id = k.slice(2), u = get(k); for (const [p, c] of Object.entries(u?.c || {})) if (c.clash) out.push(el('div', { class: 'card warn clash' }, el('h2', {}, c.clash.here ? 'Typed in two places' : 'Changed on two devices'), el('p', {}, `${nameOf(p)}, ${u.label}. Which one do you want?`),
+    el('div', { class: 'two' }, el('div', {}, el('h3', {}, c.clash.here ? 'Typed last' : 'This device'), el('div', { class: 'quote', 'data-mine': id + '|' + p }, show(c.v))), el('div', {}, el('h3', {}, c.clash.here ? 'Typed before' : 'The other device'), el('div', { class: 'quote' }, show(c.clash.v)))),
+    el('div', { class: 'row' }, btn(c.clash.here ? 'Use the last one' : 'Use this device\'s', once(() => settle(id, p, 'mine'))), btn('Use the other one', once(() => settle(id, p, 'other'))), p === 'notes' ? btn('Keep both', once(() => settle(id, p, 'both')), 'main') : null))); }
+  if (info?.soon?.length) out.push(el('div', { class: 'card warn', id: 'sooncard' }, el('h2', {}, `${many(info.soon.length, 'house')} will erase soon`), el('p', { class: 'small' }, 'You haven\'t opened these in almost 3 years. Opening one keeps it.'), info.soon.some(h => h.late) ? el('p', {}, 'The warning email went out late, so these get a full 30 days from that email instead of erasing on their 3-year date.') : null, el('ul', { class: 'list' }, info.soon.map(h => el('li', {}, el('div', { class: 'row' }, el('span', {}, `${h.label}, erases ${date(h.due)}`), btn('Keep', () => act(`/api/house/${h.id}/keep`, { method: 'POST', body: {} }, () => {}), 'main')))))));
   if (info?.late) out.push(el('div', { class: 'card warn' }, el('b', {}, 'The warning email is late.'), ` ${many(info.late, 'house')} passed the date for a warning, and no email has gone out. Nothing erases until 30 days after it does.`));
   if (info?.backup?.stale) out.push(el('div', { class: 'card bad', id: 'backupcard' }, el('b', {}, 'Backups have stopped.'), info.backup.lastGood ? ` The last good copy is from ${date(info.backup.lastGood)}. It's still safe.` : ' No good copy has been made yet.', info.backup.problem ? ' ' + info.backup.problem : ''));
   if (info?.dailyLate) out.push(el('div', { class: 'card bad', id: 'latecard' }, el('b', {}, 'The daily erase check has stopped.'), info.dailyLate > 1 ? ` It last ran ${date(info.dailyLate)}.` : ' It has never run.', ' Old houses and gate codes may be staying too long.'));
-  if (join && H?.id === join.into) out.push(el('div', { class: 'card warn', id: 'joincard' }, el('h2', {}, 'Is this the same house?'), el('p', {}, `You saved notes as "${join.label}". Do they belong to ${H.label}?`), el('div', { class: 'row end' }, btn('Keep them apart', () => { join = null; draw(); }), btn('Yes, join them', () => { const j = join; act(`/api/house/${j.into}/join`, { method: 'POST', body: { from: j.id } }, r => { join = null; if (H?.id === j.into) take(r.house); }); }, 'main'))));
+  if (join && H?.id === join.into) out.push(el('div', { class: 'card warn', id: 'joincard' }, el('h2', {}, 'Is this the same house?'), el('p', {}, `You saved notes as "${join.label}". Do they belong to ${H.label}?`), el('div', { class: 'row end' }, btn('Keep them apart', once(() => { join = null; draw(); })), btn('Yes, join them', once(() => { const j = join; join = null; drawNotices(); act(`/api/house/${j.into}/join`, { method: 'POST', body: { from: j.id } }, r => { if (H?.id === j.into) take(r.house); }); }), 'main'))));
   for (const k of keys('u:')) { const id = k.slice(2), u = get(k); for (const [p, c] of Object.entries(u?.c || {})) if (c.refused) out.push(el('div', { class: 'card bad refused' }, el('b', {}, `${nameOf(p)} for ${u.label} can't be saved.`), ' It\'s too long or has something the app can\'t keep. Copy it out or shorten it. It\'s still on this device.', H?.id === id ? null : el('div', { class: 'row' }, btn('Open that house', () => open(id))))); }
-  parked().forEach((d, i) => { const gone = () => park(parked().filter((_, j) => j !== i)); out.push(el('div', { class: 'card warn parked' }, el('b', {}, `Notes you typed for ${d.for || 'another address'}`), el('div', { class: 'quote' }, d.v), el('p', { class: 'small' }, H ? `The open house is ${H.label}.` : 'Pull that address, then add them.'), el('div', { class: 'row end' }, btn('Throw them away', () => dialog('Throw these notes away?', [el('div', { class: 'quote' }, d.v), el('p', {}, 'It can\'t be undone.')], [['Keep them', null, ''], ['Throw them away', () => { gone(); draw(); }, 'danger']])), H ? btn('Add them to this house', () => { set('notes', [text('notes'), d.v].filter(Boolean).join('\n')); gone(); draw(); }, 'main') : null))); });
-  if (H && get('draft')) out.push(el('div', { class: 'card warn' }, el('b', {}, 'You have notes that aren\'t with a house yet.'), el('div', { class: 'quote' }, get('draft').v), el('div', { class: 'row end' }, btn('Throw them away', () => { put('draft', null); draw(); }, 'danger'), btn('Add them to this house', () => { set('notes', [text('notes'), get('draft').v].filter(Boolean).join('\n')); put('draft', null); draw(); }, 'main'))));
+  parked().forEach(d => { const gone = () => unpark(d.id); out.push(el('div', { class: 'card warn parked' }, el('b', {}, d.for ? `Notes you typed for ${d.for}` : 'Notes you typed with no address'), el('div', { class: 'quote' }, d.v), el('p', { class: 'small' }, H ? `The open house is ${H.label}.` : 'Pull that address, then add them.'), el('div', { class: 'row end' }, btn('Throw them away', once(() => dialog('Throw these notes away?', [el('div', { class: 'quote' }, d.v), el('p', {}, 'It can\'t be undone.')], [['Keep them', null, ''], ['Throw them away', () => { gone(); draw(); }, 'danger']]))), H ? btn('Add them to this house', once(() => { if (!parked().some(x => x.id === d.id)) return draw(); set('notes', [text('notes'), d.v].filter(Boolean).join('\n')); gone(); draw(); }), 'main') : null))); });
+  const dr = H && draft(); if (dr) out.push(el('div', { class: 'card warn' }, el('b', {}, `You have notes that aren't with a house yet.${dr.for ? ` You typed them for ${dr.for}.` : ' No address was typed with them.'}`), el('div', { class: 'quote' }, dr.v), el('p', { class: 'small' }, `The open house is ${H.label}.`), el('div', { class: 'row end' }, btn('Throw them away', once(() => { setDraft(null); draw(); }), 'danger'), btn('Add them to this house', once(() => { set('notes', [text('notes'), draft()?.v].filter(Boolean).join('\n')); setDraft(null); draw(); }), 'main'))));
   fill('#notices', out);
 }
 const show = v => (v === true ? 'Checked' : v === false ? 'Not checked' : v === '' || v === null ? '(empty)' : String(v));
 const nameOf = p => p === 'notes' ? 'Notes' : p === 'gate' ? 'Gate code' : p.startsWith('ck.') ? CHECK.flatMap(g => g[1]).find(c => 'ck.' + c[0] === p)?.[1] || p : p.startsWith('t.') ? { ...TYPE, ...EXTRA }[p.slice(2)] : p === 'b.use' ? 'Which building' : p === 'm.turn' ? 'How the house sits' : boxes(true).find(b => b.path === p)?.full || p;
-function settle(id, p, v) { const u = unsent(id), c = u.c[p]; if (!c) return; u.c[p] = { v, ver: c.clash.ver, at: c.at, n: c.n + 1 }; setUnsent(id, u); draw(); flush(); }
+/* Uses what the box holds now, not what it held when the card was drawn. The other code keeps the date it was typed. */
+function settle(id, p, which) { const u = unsent(id), c = u.c[p]; if (!c?.clash) return draw(); const o = c.clash; u.c[p] = { v: which === 'mine' ? c.v : which === 'other' ? o.v : o.v + '\n' + c.v, ver: o.ver, at: which === 'other' && o.at ? o.at : c.at, n: uid() }; setUnsent(id, u); document.activeElement?.blur(); draw(); flush(); }
+/* Gate codes past their 14 days leave this device too, both versions of one. Only once the server has said what time it is. */
+function expire() {
+  if (skew === null) return;
+  for (const k of keys('u:')) { const u = get(k), g = u?.c.gate; if (!g) continue; const old = x => clock() - x.at >= 14 * DAY; if (!old(g) && !(g.clash?.at && old(g.clash))) continue; if (old(g)) { if (g.clash && !old(g.clash)) u.c.gate = { v: g.clash.v, ver: g.clash.ver, at: g.clash.at, n: uid() }; else delete u.c.gate; } else delete g.clash; put(k, Object.keys(u.c).length ? u : null); }
+  const c = get('house'); if (c?.gate && c.gate.eraseAt <= clock()) { c.gate = null; put('house', c); }
+  if (H?.gate && H.gate.eraseAt <= clock()) { H.gate = null; const g = $('#gate'); if (g && !unsent(H.id).c.gate) g.value = ''; }
+}
 
 function drawAnswer() {
   const r = result, out = [];
   if (r?.gone) out.push(el('div', { class: 'card', id: 'gone' }, el('b', {}, 'That house was erased.'), ' Nothing from it is on this device.'));
   else if (r) out.push(el('div', { class: 'card warn', id: 'said' }, r.ask ? el('h2', {}, 'Which house?') : r.missing ? el('h2', {}, 'House not confirmed') : r.refused ? el('h2', {}, 'Can\'t look that up') : null, el('p', {}, r.ask?.say || r.say), r.note ? el('p', { class: 'err' }, r.note) : null,
     r.ask ? el('div', { class: 'opts' }, r.ask.options.map(o => btn(o.label, () => pull({ pick: o.pick, q: r.typed }), 'opt')), btn(r.ask.options.length ? 'None of these' : 'It isn\'t listed', () => { result = { missing: true, q: r.typed, say: 'You can save it as "not confirmed" with your notes. No records get pulled, so no other house\'s facts can mix in.' }; draw(); })) : null,
-    r.fail ? el('div', { class: 'row' }, btn('Try again', () => (r.reopen ? open(r.reopen) : H ? pull({ again: H.id }) : pull()), 'main'), back && !H ? btn('Back to ' + back.label, () => { const h = back; take(h); offlineCopy = !!net; result = null; draw(); }, '', { id: 'back' }) : null) : null,
+    r.fail ? el('div', { class: 'row' }, btn('Try again', () => (r.reopen ? open(r.reopen, '?open=1', r.name) : H ? pull({ again: H.id }) : pull()), 'main'), back && !H ? btn('Back to ' + back.label, () => { const b = back, c = get('house'); if (c?.id !== b.id) return open(b.id, '?open=1', b.label); take(c); offlineCopy = !!net; result = null; draw(); refresh(); }, '', { id: 'back' }) : null) : null,
     r.missing ? el('div', { class: 'row' }, btn('Save as not confirmed', () => saveUnconfirmed(r.typed || r.q), 'main')) : null));
   fill('#answer', out);
 }
@@ -403,6 +459,7 @@ async function loadCatalog() {
   if (tab === 'catalog') drawCatalog(); status();
 }
 function drawCatalog() {
+  if (leaving) return;
   const box = $('#t-catalog');
   if (!box.firstChild) fill(box, el('div', { class: 'card' }, el('h2', {}, 'Catalog'), el('label', { for: 'cq' }, 'Search by street, city or what you typed'), el('input', { type: 'text', id: 'cq', autocomplete: 'off', value: find, oninput: e => { find = e.target.value; rows(); } }), el('div', { id: 'rows' })), el('div', { id: 'care' }));
   rows(); care();
@@ -412,7 +469,7 @@ function rows() {
   fill('#rows', catErr ? [el('p', { class: 'err' }, `Couldn't load the catalog. ${catErr}.`), btn('Try again', loadCatalog, 'main')] : !catalog ? el('p', {}, 'Loading…') : !catalog.length ? [el('p', {}, el('b', {}, 'Nothing here yet.'), ' Every address you pull is saved here by itself, found or not.'), btn('Pull an address', () => { go('house'); $('#q').focus(); }, 'main')] : !L.length ? el('p', {}, `No matches for "${find}".`) :
     el('ul', { class: 'list' }, L.map(h => el('li', {}, btn([el('b', {}, h.label), KIND[h.status] ? chip('unsure', KIND[h.status]) : chip('sure', 'Found'), ' ', h.hold ? [chip('typed', 'On Hold'), ' '] : null, h.due ? [chip('stop', 'Erases ' + date(h.due)), ' '] : null, el('span', { class: 'small' }, `Searched ${date(h.searched)}${h.pulls ? ', ' + many(h.pulls, 'pull') : ''}${h.checks ? ', ' + many(h.checks, 'check') : ''}${h.notes ? ', has notes' : ''}`)], () => pickRow(h))))));
 }
-function pickRow(h) { if (['ask', 'missing', 'refused', 'failed'].includes(h.status)) { clear(); go('house'); $('#q').value = h.typed || h.label; from = h.id; result = { say: `You searched this on ${date(h.searched)}: ${KIND[h.status].toLowerCase()}. Tap Pull to try it again.` , note: null }; draw(); extraErase(h); } else open(h.id); }
+function pickRow(h) { if (['ask', 'missing', 'refused', 'failed'].includes(h.status)) { clear(); go('house'); $('#q').value = h.typed || h.label; from = h.id; result = { say: `You searched this on ${date(h.searched)}: ${KIND[h.status].toLowerCase()}. Tap Pull to try it again.` , note: null }; draw(); extraErase(h); } else open(h.id, '?open=1', h.label); }
 function extraErase(h) { $('#said')?.append(el('div', { class: 'row end' }, btn('Erase this search', () => dialog(`Erase the search "${h.label}"?`, [el('p', {}, 'It can\'t be undone.')], [['Keep it', null, ''], ['Erase this search', () => { act('/api/house/' + h.id, { method: 'DELETE' }, () => { from = ''; result = { gone: true }; }); }, 'danger']]), 'danger'))); }
 function care() {
   const b = info?.backup, had = $('#old'); if (had && had === document.activeElement) return; // never redraw under someone pasting
@@ -424,22 +481,24 @@ function readOld(t) { const m = t.match(/LOADCALC1:([A-Za-z0-9+/=\s]+)/); if (!m
 async function bringIn() {
   const d = readOld($('#old').value), err = $('#olderr'); err.hidden = true;
   if (!Array.isArray(d?.houses)) { err.textContent = $('#old').value.trim() ? 'That isn\'t the whole copy. Tap "Copy my saved notes" on the old page again, and paste everything.' : 'Paste the notes from the old page first.'; err.hidden = false; return; }
-  const sum = { added: 0, already: 0, words: 0, checks: 0, long: [] }, b = $('#bring'); let sent = 0;
+  const sum = { added: 0, already: 0, more: 0, words: 0, checks: 0, long: [] }, b = $('#bring'); let sent = 0;
   b.disabled = true;
-  const done = why => { setTimeout(() => say(why ? 'Not all of it came in' : 'Old notes are in', `${why ? why + ` ${many(d.houses.length - sent, 'record')} still to go. Your paste is still in the box, so tap "Bring them in" again. ` : ''}${many(sum.added, 'record')} added with ${many(sum.words, 'word')} and ${many(sum.checks, 'check')}. ${sum.already ? `${many(sum.already, 'record')} ${sum.already === 1 ? 'was' : 'were'} already here. ` : ''}${sum.long.length ? `Too long to bring in, so keep them on the old page: ${sum.long.join('; ')}. ` : ''}The copy had ${many(d.houses.length, 'record')}. Each is marked "Check the house." Look through the notes for gate codes and move them to their own box.`), 50); b.disabled = false; loadCatalog(); state(); };
+  const done = why => { setTimeout(() => say(why ? 'Not all of it came in' : 'Old notes are in', `${why ? why + ` ${many(d.houses.length - sent, 'record')} still to go. Your paste is still in the box, so tap "Bring them in" again. ` : ''}${many(sum.added, 'record')} added with ${many(sum.words, 'word')} and ${many(sum.checks, 'check')}. ${sum.already ? `${many(sum.already, 'record')} ${sum.already === 1 ? 'was' : 'were'} already here. ` : ''}${sum.more ? `${many(sum.more, 'record')} ${sum.more === 1 ? 'was' : 'were'} already here with different notes, so the new words were added under the old ones. ` : ''}${sum.long.length ? `Too long to bring in, so keep them on the old page: ${sum.long.join('; ')}. ` : ''}The copy had ${many(d.houses.length, 'record')}. Each is marked "Check the house." Look through the notes for gate codes and move them to their own box.`), 50); b.disabled = false; loadCatalog(); state(); };
   try { // a few at a time, and safe to repeat: a record that's already in is never added twice
-    for (; sent < d.houses.length; sent = Math.min(sent + 10, d.houses.length)) { const r = await api('/api/import', { method: 'POST', body: { ...d, houses: d.houses.slice(sent, sent + 10) }, wait: 60000 }); for (const k of ['added', 'already', 'words', 'checks']) sum[k] += r[k]; sum.long.push(...(r.long || [])); }
+    for (; sent < d.houses.length; sent = Math.min(sent + 8, d.houses.length)) { const r = await api('/api/import', { method: 'POST', body: { ...d, houses: d.houses.slice(sent, sent + 8) }, wait: 60000 }); for (const k of ['added', 'already', 'more', 'words', 'checks']) sum[k] += r[k]; sum.long.push(...(r.long || [])); }
     $('#old').value = ''; done();
   } catch (e) { if (e.net) net = e.net; done((e.say || WHY[e.net] || 'Something went wrong') + '.'); }
 }
 function count() {
+  if (leaving) return;
   const l = H && left(); $('#n-house').textContent = H ? 'open' : ''; $('#n-checks').textContent = l ? `${l.ck} left` : ''; $('#n-measure').textContent = l ? `${l.m} left` : ''; $('#n-catalog').textContent = info ? many(info.count, 'record') : '';
   if (H && tab === 'checks' && $('#progress')) { $('#progress').textContent = leftWords(); $('#t-checks .bar i').style.width = 100 * (l.all - l.ck) / l.all + '%'; if ($('#clear')) $('#clear').disabled = l.ck === l.all; }
 }
 function draw() {
+  if (leaving) return;
   const a = document.activeElement?.id, s = document.activeElement?.selectionStart;
   drawNotices(); drawAnswer(); drawHouse(); if (tab === 'checks') drawChecks(); if (tab === 'measure') drawMeasure(); if (tab === 'catalog') { drawCatalog(); if (!catalog) loadCatalog(); }
-  $('#credit').textContent = H?.facts ? credit(H.facts.when) : ''; status();
+  $('#credit').textContent = H?.facts ? credit(H.facts.when) : ''; status(); saw();
   if (a && a !== document.activeElement?.id) { const e = document.getElementById(a); if (e && e.matches('input,textarea') && !$('#dlg').open) { e.focus({ preventScroll: true }); try { e.setSelectionRange(s, s); } catch { /* fine */ } } }
 }
 const spot = {};
@@ -467,17 +526,25 @@ async function refresh() {
         const typing = document.activeElement?.dataset?.path; H = skewed(r.house); offlineCopy = false; keep();
         if (typing) { // the boxes stay in place under the keyboard, but always show what the app now holds
           for (const b of document.querySelectorAll('[data-path]')) { const p = b.dataset.path, v = p === 'gate' ? gate() : text(p); if (b.type === 'checkbox') b.checked = val(p) === true; else if (b.value !== v) b.value = v; }
-          drawNotices(); status();
+          drawNotices(); status(); saw();
         } else draw();
       }
     }
+    else if (back) { const id = back.id; try { await api('/api/house/' + id); } catch (e) { if (!e.code) throw e; await wasErased(id, e); } } // the house a "Back to" button would open
     await state();
   } catch (e) { if (e.code && H) await wasErased(H.id, e); else if (e.net) { net = e.net; status(); } }
   opening = false;
 }
 addEventListener('online', refresh); addEventListener('offline', () => { net = 'offline'; status(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); else flush(); });
-addEventListener('storage', () => status());
+/* Another tab saved or typed something: show it here, except in the box being typed in. */
+addEventListener('storage', () => {
+  if (leaving) return;
+  const c = get('house');
+  if (H && c?.id === H.id) { for (const [p, f] of Object.entries(c.fields)) if (!(H.fields[p]?.ver >= f.ver)) H.fields[p] = f; if (c.gate && !(H.gate?.ver >= c.gate.ver)) H.gate = c.gate; }
+  for (const b of document.querySelectorAll('[data-path]')) if (b !== document.activeElement) { const p = b.dataset.path; if (b.type === 'checkbox') b.checked = val(p) === true; else { const v = p === 'gate' ? gate() : text(p); if (b.value !== v) b.value = v; shown[p] = v; } }
+  drawNotices(); status();
+});
 /* Signing out in one tab clears the others, and a page the Back button brings back starts over. */
 const tabs = 'BroadcastChannel' in window ? new BroadcastChannel('lc') : null;
 if (tabs) tabs.onmessage = () => { leaving = true; H = null; try { sessionStorage.clear(); } catch { /* fine */ } document.body.replaceChildren(el('main', {}, el('div', { class: 'card' }, el('h1', {}, 'Signed out'), el('p', {}, 'You signed out in another tab.'), el('a', { class: 'btn', href: '/' }, 'Sign in')))); }; // no reload here: it could beat the sign-out and bring the house back
@@ -485,8 +552,8 @@ addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 60000);
 (async () => {
   try { localStorage.setItem('lc:try', '1'); localStorage.removeItem('lc:try'); } catch { refuses = true; }
-  for (const k of keys('u:')) { const u = get(k); if (u?.c.gate && Date.now() - u.c.gate.at >= 14 * DAY) { delete u.c.gate; put(k, Object.keys(u.c).length ? u : null); } }
-  const c = get('house'); if (c?.gate && c.gate.eraseAt <= clock(c)) { c.gate = null; put('house', c); }
+  await claim(); const c = get('house');
+  if (c?.gate && c.gate.eraseAt <= Date.now()) { c.gate = null; put('house', c); } // only a copy: the server has the real one and its date
   let id = c?.id; try { id = sessionStorage.getItem('lc:open') || id; } catch { /* fine */ }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   draw(); if (id) { $('#status').textContent = 'Opening your last house…'; await open(id, '?open=1'); } $('#status').textContent = '';

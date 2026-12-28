@@ -35,7 +35,7 @@ a{color:var(--main)}
 .ck{display:flex;gap:12px;align-items:flex-start;padding:11px 0;min-height:48px;border-top:1px solid var(--line);font-weight:500;margin:0}.ck input{width:28px;height:28px;flex:none;margin:0;accent-color:var(--main)}.ck small{display:block;color:var(--soft);font-size:15px}
 .bar{height:12px;border-radius:9px;background:var(--line);overflow:hidden;margin:8px 0}.bar i{display:block;height:100%;background:var(--main)}
 .boxes{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}.boxes label{font-weight:550;font-size:16px}.unit{display:flex;gap:8px;align-items:center}.unit input{flex:1;min-width:0}
-.list{list-style:none;margin:12px 0 0;padding:0}.list li{border-top:1px solid var(--line)}.list button{width:100%;border:0;border-radius:8px;justify-content:flex-start;text-align:left;display:block;color:var(--ink);font-weight:500;padding:12px 6px}.list b{display:block;color:var(--main)}
+.list{list-style:none;margin:12px 0 0;padding:0}.list li{border-top:1px solid var(--line)}.list button:not(.main){width:100%;border:0;border-radius:8px;justify-content:flex-start;text-align:left;display:block;color:var(--ink);font-weight:500;padding:12px 6px}.list b{display:block;color:var(--main)}
 .two{display:grid;gap:12px;margin:10px 0}.quote{white-space:pre-wrap;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;max-height:240px;overflow:auto}
 details summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font-weight:650;color:var(--main)}
 dialog{max-width:640px;width:calc(100% - 24px);max-height:calc(100dvh - 40px);overflow:auto;border:0;border-radius:16px;padding:20px;color:var(--ink);background:var(--card)}dialog::backdrop{background:#0009}

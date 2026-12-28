@@ -25,7 +25,7 @@ export function world() {
   W.house = (o) => {
     const i = n++, lon = o.lon ?? -105 + (i % 40) * 0.004, lat = o.lat ?? 39.7 + Math.floor(i / 40) * 0.004;
     const h = { county: 'Denver', num: '100', pre: '', name: 'MAPLE', type: 'ST', post: '', unit: '', city: '', zip: '', lotCity: 'DENVER', lotZip: '80299', muni: 'Denver', pid: 'P' + String(1000 + i), lot: 150, year: 1970, size: 1500, basement: 0, finished: 0, stories: 1, beds: 3, height: 5, front: 'W', ...o, lon, lat };
-    if (h.listed !== false) W.list.push({ County: h.county, AddrNum: h.num, NumSuf: h.frac || null, St_PreMod: null, PreDir: h.pre || null, PreType: h.preType || null, StreetName: h.name, PostType: h.type || null, PostDir: h.post || null, Building: null, Unit: h.unit || null, PlaceName: h.city || null, Zipcode: h.zip || null, Latitude: h.lat, Longitude: h.lon });
+    if (h.listed !== false) W.list.push({ County: h.county, AddrNum: h.num, NumSuf: h.frac || null, St_PreMod: null, PreDir: h.pre || null, PreType: h.preType || null, StreetName: h.name, PostType: h.type || null, PostDir: h.post || null, Building: h.bldg || null, Unit: h.unit || null, PlaceName: h.city || null, Zipcode: h.zip || null, Latitude: h.lat, Longitude: h.lon });
     const line = [h.num, h.frac, h.pre, h.preType, h.name, h.type, h.post].filter(Boolean).join(' ') + (h.unit ? ' UNIT ' + h.unit : '');
     if (h.parcel !== false) W.parcels.push({ a: { OBJECTID: W.parcels.length + 1, countyName: h.county, parcel_id: h.pid, account: null, situsAdd: h.situs ?? line, sitAddCty: h.lotCity, sitAddZip: h.lotZip, landSqft: h.lot * h.lot, URL: 'https://assessor.example/' + h.pid, owner: 'SECRET OWNER', ownerAdd: 'SECRET MAIL' }, r: sq(lon, lat, h.lot) });
     if (h.building !== false) W.buildings.push({ a: { SQFEET: h.foot ?? h.size + 400, HEIGHT: h.height, OCC_CLS: 'Residential', IMAGE_DATE: 1600000000000 }, r: sq(lon, lat, 40) });
@@ -44,7 +44,11 @@ export function world() {
 }
 /* A small reader for the WHERE lines the server sends. Anything it doesn't know is an error, like the real services. */
 const test = (where, a) => where === '1=1' || where.split(/ AND /).every(c => {
-  let m = c.match(/^(\w+)='((?:[^']|'')*)'$/); if (m) return String(a[m[1]] ?? '').toUpperCase() === m[2].replace(/''/g, "'").toUpperCase() && typeof a[m[1]] !== 'number';
+  if (/^\(.* OR .*\)$/.test(c)) return c.slice(1, -1).split(' OR ').some(x => test(x, a));
+  let m = c.match(/^(\w+) IN \((.+)\)$/); if (m) return m[2].match(/'(?:[^']|'')*'/g).some(x => test(m[1] + '=' + x, a));
+  m = c.match(/^(\w+) LIKE '((?:[^'%]|'')*)'$/); if (m) return String(a[m[1]] ?? '').toUpperCase() === m[2].toUpperCase();
+  m = c.match(/^(\w+) LIKE '% ((?:[^'%]|'')*)'$/); if (m) return String(a[m[1]] ?? '').toUpperCase().endsWith(' ' + m[2].toUpperCase());
+  m = c.match(/^(\w+)='((?:[^']|'')*)'$/); if (m) return String(a[m[1]] ?? '').toUpperCase() === m[2].replace(/''/g, "'").toUpperCase() && typeof a[m[1]] !== 'number';
   m = c.match(/^(\w+)=(\d+)$/); if (m) return a[m[1]] === +m[2];
   m = c.match(/^(\w+) LIKE '(%?)((?:[^'%]|'')*)%'$/); if (m) { const v = String(a[m[1]] ?? '').toUpperCase(), q = m[3].replace(/''/g, "'").toUpperCase(); return m[2] ? v.includes(q) : v.startsWith(q); }
   throw new Error('where: ' + c);
@@ -69,13 +73,15 @@ export async function outside(W, req) {
   for (const f of want) if (!all && rows.length && !(f in rows[0].a)) return Response.json({ error: { code: 400, message: 'no field ' + f } });
   let feats = rows.map(x => ({ attributes: all ? x.a : Object.fromEntries(want.map(f => [f, x.a[f]])), ...(q.get('returnGeometry') === 'true' ? { geometry: x.r ? { rings: [x.r] } : { paths: [x.l] } } : {}) }));
   if (q.get('returnDistinctValues')) feats = [...new Map(feats.map(f => [JSON.stringify(f), f])).values()];
-  return Response.json({ features: feats });
+  const cap = +q.get('resultRecordCount') || 2000; // the real services stop at a limit too
+  return Response.json({ features: feats.slice(0, cap), ...(feats.length > cap ? { exceededTransferLimit: true } : {}) });
 }
 
 const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript', css: 'text/css', png: 'image/png', json: 'application/json', webmanifest: 'application/manifest+json' };
 /* Starts the real server. patch = {file: [[find, replace], ...]} makes a broken copy of the server or the page. */
 export async function start(W, { vars = {}, patch = {}, port, files = {} } = {}) {
   const fix = (name, text) => { for (const [a, c] of patch[name] || []) { if (!text.includes(a)) throw new Error('broken copy: not found in ' + name + ': ' + a.slice(0, 60)); text = text.replaceAll(a, c); } return text; };
+  for (const f of Object.keys(patch)) if (/^public\//.test(f)) fix(f, readFileSync(join(root, f), 'utf8')); // a broken copy that doesn't apply is found here, not as a page that won't load
   const mods = readdirSync(join(root, 'worker')).filter(f => f.endsWith('.js')).sort((a, z) => (z === 'index.js') - (a === 'index.js'));
   const mf = new Miniflare({
     port, modules: mods.map(f => ({ type: 'ESModule', path: f, contents: fix('worker/' + f, readFileSync(join(root, 'worker', f), 'utf8')) })), modulesRoot: '/',
@@ -104,7 +110,7 @@ export async function door(S, { port = 0 } = {}) {
     if (D.mode === 'in') h['cf-access-jwt-assertion'] = S.jwt;
     const r = await S.mf.dispatchFetch(S.url.origin + q.url, { method: q.method, headers: h, body: ['GET', 'HEAD'].includes(q.method) ? undefined : Buffer.concat(chunks), redirect: 'manual' });
     const o = Object.fromEntries(r.headers); delete o['content-encoding']; delete o['content-length']; delete o['strict-transport-security'];
-    s.writeHead(r.status, o); s.end(Buffer.from(await r.arrayBuffer()));
+    s.writeHead(r.status, o); if (r.body) for await (const c of r.body) s.write(c); s.end();
   };
   await new Promise(r => srv.listen(port, '127.0.0.1', r));
   D.url = 'http://localhost:' + srv.address().port; D.stop = () => { srv.closeAllConnections(); return new Promise(r => srv.close(r)); };

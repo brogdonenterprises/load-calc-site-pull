@@ -32,7 +32,7 @@ export function normName(v) {
     .replace(HWY, ' HWY').replace(/\bSAINT\b/g, 'ST').replace(/\bMOUNT\b/g, 'MT').replace(/\bMOUNTAIN\b/g, 'MTN')
     .replace(/\s+/g, ' ').trim();
 }
-const normUnit = v => clean(v).replace(/^(?:APT|APARTMENT|UNIT|STE|SUITE|NO|#)\.?\s*#?\s*/, '').replace(/^#/, '').replace(/\s+/g, ' ').trim();
+const normUnit = v => clean(v).replace(/^(?:APARTMENT|APT|UNIT|SUITE|(?:STE|NO)(?=[.\s#\d])|#)\.?\s*#?\s*/, '').replace(/^#/, '').replace(/\s+/g, ' ').trim();
 const FRAC = { '1/2': '1/2', '#1/2': '1/2', '½': '1/2', '.5': '1/2', '1/4': '1/4', '¼': '1/4', '3/4': '3/4', '¾': '3/4' };
 const normFrac = v => FRAC[clean(v)] || clean(v);
 const normBldg = v => clean(v).replace(/^(?:BUILDING|BLDG)\.?\s*#?\s*/, '').replace(/\s+/g, ' ').trim();
@@ -40,9 +40,12 @@ const normBldg = v => clean(v).replace(/^(?:BUILDING|BLDG)\.?\s*#?\s*/, '').repl
 export const norm = s => String(s || '').replace(/½/g, ' 1/2 ').replace(/¼/g, ' 1/4 ').replace(/¾/g, ' 3/4 ').toUpperCase().replace(/[^A-Z0-9/#]+/g, ' ').trim();
 const cityName = v => clean(v).replace(/,?\s*CO\.?$/, '').replace(/^LONETREE$/, 'LONE TREE').replace(/^UNINC.*/, '').trim();
 
+// "E St" and "North Ave" are streets named for a letter or a direction. "E Park" is Park, on the east side.
+const isStreet = w => w.length === 2 && TYPE[w[1]] && (w[0].length > 2 || /^(?:ST|AVE|RD|DR|LN|CT|PL|BLVD|CIR)$/.test(TYPE[w[1]]));
+
 export function parse(typed) {
   let s = String(typed || '').replace(/[\u2018\u2019]/g, "'").replace(/½/g, ' 1/2').replace(/¼/g, ' 1/4').replace(/¾/g, ' 3/4').toUpperCase().replace(/\s+/g, ' ').trim();
-  const out = { typed: String(typed || '').trim(), num: '', frac: '', pre: '', name: '', type: '', post: '', unit: '', city: '', zip: '' };
+  const out = { typed: String(typed || '').trim(), num: '', frac: '', pre: '', name: '', type: '', post: '', unit: '', building: '', city: '', county: '', zip: '' };
   s = s.replace(/,?\s*\b(?:USA|UNITED STATES)\.?$/, '').trim();
   let m = s.match(/(?:^|[\s,])(\d{5})(?:-?\d{4})?$/);
   if (m && s.length > m[0].length) { out.zip = m[1]; s = s.slice(0, m.index).replace(/[\s,]+$/, ''); }
@@ -53,7 +56,11 @@ export function parse(typed) {
     if (last && STATES.has(last[1]) && (out.zip || /,\s*[A-Z]{2}\.?$/.test(s)) && !(DIR[last[1]] || TYPE[last[1]]) ) return { ...out, other: last[1] };
     if (last && STATES.has(last[1]) && /,[^,]+,\s*[A-Z]{2}\.?$/.test(s)) return { ...out, other: last[1] };
     if (last && STATES.has(last[1]) && out.zip && !/^8[01]/.test(out.zip)) return { ...out, other: last[1] };
-    for (const n of STATE_NAMES) if (new RegExp(`,\\s*${n}$`).test(s)) return { ...out, other: n };
+    // "Cheyenne WY" after a comma, or "Chicago IL" after a street: the words before the state are its city.
+    const tail = s.match(/,\s*[A-Z][A-Z .'-]*\s([A-Z]{2})\.?$/), words = s.split(/[\s,]+/);
+    if (tail && STATES.has(tail[1])) return { ...out, other: tail[1] };
+    if (last && STATES.has(last[1]) && !DIR[last[1]] && !TYPE[last[1]] && words.slice(2, -2).some(w => TYPE[w])) return { ...out, other: last[1] };
+    for (const n of STATE_NAMES) if (new RegExp(`,(?:[^,]*\\s)?\\s*${n}$`).test(s)) return { ...out, other: n };
   }
   if (out.zip && !/^8[01]/.test(out.zip)) return { ...out, other: 'ZIP ' + out.zip };
   s = s.replace(/[\s,]+$/, '');
@@ -61,7 +68,7 @@ export function parse(typed) {
   const bits = s.split(',').map(x => x.trim()).filter(Boolean);
   if (bits.length > 1) {
     const tail = bits[bits.length - 1];
-    if (!/^(?:#|APT|UNIT|STE|SUITE)/.test(tail) && !/\d/.test(tail)) { out.city = cityName(tail); bits.pop(); }
+    if (!/^(?:#|APT|UNIT|STE|SUITE)/.test(tail) && !/\d/.test(tail)) { if (/ COUNTY$/.test(tail)) out.county = tail.slice(0, -7).trim(); else out.city = cityName(tail); bits.pop(); }
     s = bits.join(' ');
   }
   s = s.replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
@@ -74,14 +81,17 @@ export function parse(typed) {
   }
   m = s.match(/\s(?:#|APT\.?|APARTMENT|UNIT|STE\.?|SUITE)\s*#?\s*([A-Z0-9-]+)$/);
   if (m) { out.unit = normUnit(m[1]); s = s.slice(0, m.index).trim(); }
-  else if ((m = s.match(/\s(RM|ROOM|LOT|BLDG|TRLR|FL)\s+([A-Z0-9-]+)$/))) { out.unit = (m[1] === 'ROOM' ? 'RM' : m[1]) + ' ' + m[2]; s = s.slice(0, m.index).trim(); }
+  const b = s.match(/\s(?:BLDG|BUILDING)\.?\s*#?\s*([A-Z0-9-]+)$/);
+  if (b) { out.building = b[1]; s = s.slice(0, b.index).trim(); }
+  else if (!m && (m = s.match(/\s(RM|ROOM|LOT|TRLR|FL)\s+([A-Z0-9-]+)$/))) { out.unit = (m[1] === 'ROOM' ? 'RM' : m[1]) + ' ' + m[2]; s = s.slice(0, m.index).trim(); }
   m = s.match(/^(\d+)(?:\s*-\s*([A-Z0-9]))?([A-Z])?(?:\s+(1\/2|1\/4|3\/4))?\s+(.+)$/);
   if (!m) return out;
   out.num = String(+m[1]);
-  if (!out.unit && (m[2] || m[3])) out.unit = m[2] || m[3];
+  if (m[3] && DIR[m[3]] && !m[2] && !DIR[m[5].split(' ')[0]]) out.pre = DIR[m[3]]; // "100E Maple" is 100 East
+  else if (!out.unit && (m[2] || m[3])) out.unit = m[2] || m[3];
   out.frac = m[4] || '';
   let w = m[5].replace(/\./g, '').split(' ');
-  if (w.length > 1 && DIR[w[0]] && !(w.length === 2 && TYPE[w[1]] && w[0].length > 2)) out.pre = DIR[w.shift()];
+  if (w.length > 1 && DIR[w[0]] && !isStreet(w)) out.pre = DIR[w.shift()];
   // "12 S. W. Elm" is rare. "38th Ave W" is common: a direction at the end.
   if (w.length > 1 && DIR[w[w.length - 1]]) out.post = DIR[w.pop()];
   const isHwy = /^(?:COUNTY|CTY|CR|C|STATE|US|U|CO|SH|HWY|HIGHWAY|COLORADO|INTERSTATE)$/.test(w[0]) && /^\d+[A-Z]?$/.test(w[w.length - 1]);
@@ -98,9 +108,10 @@ export function parse(typed) {
 export function fromRow(a) {
   const pre = clean(a.St_PreMod), preType = clean(a.PreType);
   const name = normName([pre, preType === 'CR' ? 'CR' : preType, a.StreetName].filter(Boolean).join(' '));
+  const county = clean(a.County);
   return {
     num: clean(a.AddrNum).replace(/^0+(?=\d)/, ''), frac: normFrac(a.NumSuf), pre: normDir(a.PreDir), name, type: normType(a.PostType), post: normDir(a.PostDir) || (clean(a.PostType).match(/^[A-Z]{2,}\s*([NSEW])$/) && !TYPE[clean(a.PostType)] ? clean(a.PostType).slice(-1) : ''),
-    unit: normUnit(a.Unit), building: normBldg(a.Building), city: cityName(a.PlaceName), zip: clean(a.Zipcode).slice(0, 5), county: clean(a.County),
+    unit: normUnit(a.Unit), building: normBldg(a.Building), raw: clean(a.StreetName), city: cityName(a.PlaceName) || (/^(?:DENVER|BROOMFIELD)$/.test(county) ? county : ''), zip: clean(a.Zipcode).slice(0, 5), county, // those two counties are each one city
     lon: a.Longitude, lat: a.Latitude,
   };
 }
@@ -111,8 +122,21 @@ export function label(r, unit = true) {
 }
 export const streetId = r => [r.num, r.frac, r.pre, r.name, r.type, r.post, r.county].join('|');
 const home = r => [r.building, r.unit].filter(Boolean).join('|'); // which door at that address
-/* Two towns in one county can both have a 15 Elm St. A row with no city counts as the only town listed for that address. */
-const places = R => new Set(R.map(r => { const id = streetId(r), towns = new Set(R.filter(x => x.city && streetId(x) === id).map(x => x.city)); return id + '|' + (r.city || (towns.size === 1 ? [...towns][0] : '')); }));
+/* Two places in one county can both have a 15 Elm St. Rows are two places when the town, ZIP or spot on the map says so.
+   A blank town is never taken for the listed one unless the spot or the ZIP agrees. */
+const spot = r => Number.isFinite(r.lat) && Number.isFinite(r.lon);
+const feet = (a, b) => Math.hypot((a.lat - b.lat) * 364567, (a.lon - b.lon) * 364567 * Math.cos(a.lat * Math.PI / 180));
+export function apart(a, b) {
+  if ((a.city && b.city && a.city !== b.city) || (a.zip && b.zip && a.zip !== b.zip)) return true;
+  if (a.city && a.zip && a.city === b.city && a.zip === b.zip) return false; // one address can cover a large park or complex
+  return spot(a) && spot(b) ? feet(a, b) > 2000 : !(a.zip && a.zip === b.zip) && (a.city || '') !== (b.city || '');
+}
+function places(R) {
+  const out = [];
+  for (const r of fullest(R)) { const g = out.find(g => streetId(g[0]) === streetId(r) && g.every(x => !apart(x, r))); if (g) g.push(r); else out.push([r]); }
+  return out;
+}
+const fullest = R => [...R].sort((a, b) => !!b.city - !!a.city || !!b.zip - !!a.zip); // the fullest row speaks for the house
 
 function distance(a, b) {
   if (Math.abs(a.length - b.length) > 2) return 9;
@@ -130,32 +154,30 @@ export async function match(typed, { list, dirs }) {
   const p = parse(typed);
   if (p.other) return { bad: 'state', say: `That looks like it's outside Colorado (${p.other}). This app only covers Colorado.`, p };
   if (!p.num || !p.name) return { bad: 'incomplete', say: 'Type the full address: house number, street and city.', p };
-  let rows = [];
-  for (const n of p.names) rows = rows.concat(await list(`AddrNum='${sql(p.num)}' AND StreetName LIKE '%${sql(core(n))}%'`));
-  let R = rows.map(fromRow).filter(r => p.names.includes(r.name) && r.frac === p.frac);
+  let rows = [], cut = false;
+  for (const n of p.names) { const got = await named(list, p.num, n); cut ||= got.full; rows = rows.concat(got); }
+  const mine = r => r.num === p.num && p.names.includes(r.name) && r.frac === p.frac;
+  let R = rows.map(fromRow).filter(mine);
   if (!R.length) {
     // "Hwy 74" and "County Rd 74" stay different streets. Only the spelling is allowed to slip.
     const first = p.name[0];
-    const all = /\d/.test(p.name) ? [] : (await list(`AddrNum='${sql(p.num)}' AND StreetName LIKE '${sql(first)}%'`)).map(a => { rows.push(a); return fromRow(a); });
-    R = all.filter(r => p.names.includes(r.name) && r.frac === p.frac); // same name once marks like O'Fallon's are set aside
-    const near = R.length ? [] : all.filter(r => r.frac === p.frac && distance(r.name, p.name) <= (p.name.length > 5 ? 2 : 1) && (!p.type || r.type === p.type) && (!p.city || !r.city || r.city === p.city));
-    const opts = houses(near);
+    const got = /\d/.test(p.name) ? [] : await list(`AddrNum='${sql(p.num)}' AND StreetName LIKE '${sql(first)}%'`); cut ||= got.full;
+    const all = got.map(a => { rows.push(a); return fromRow(a); });
+    R = all.filter(mine); // same name once marks like O'Fallon's are set aside
+    const near = R.length ? [] : all.filter(r => r.num === p.num && r.frac === p.frac && distance(r.name, p.name) <= (p.name.length > 5 ? 2 : 1) && (!p.type || r.type === p.type) && (!p.city || !r.city || r.city === p.city));
+    const opts = houses(near, p);
     if (opts.length) return { ask: { why: 'spelling', say: 'That exact street isn\'t on the state list. Did you mean one of these?', options: opts }, p };
     if (!R.length) return { missing: true, say: 'Couldn\'t confirm this house on the state address list. Check the spelling, or save it as "not confirmed."', p };
   }
+  if (cut) return { ask: { why: 'toomany', say: 'The state list has more houses at this number than it can send at once, so a look-alike could be missing. Type the whole street name, or save it as "not confirmed."', options: [] }, p };
   const reasons = [];
   if (p.type) { const t = R.filter(r => r.type === p.type); if (t.length) R = t; else reasons.push('type'); }
   else if (new Set(R.map(r => r.type)).size > 1) reasons.push('type');
   const noDir = !p.pre && !p.post;
   if (!noDir) { const d = R.filter(r => dirOk(p, r)); if (d.length) R = d; else reasons.push('direction'); }
   // City and ZIP narrow the list, but only against rows that have one. A row with neither is never ruled out here.
-  const cityHit = p.city ? R.filter(r => r.city === p.city) : [], zipHit = p.zip ? R.filter(r => r.zip === p.zip) : [];
-  if (cityHit.length || zipHit.length) {
-    const both = cityHit.filter(r => !p.zip || !r.zip || r.zip === p.zip);
-    if (both.length) R = both;
-    else if (zipHit.length && !cityHit.length) R = zipHit;
-    else if (cityHit.length) R = cityHit;
-  }
+  const fits = f => r => !p[f] || !r[f] || r[f] === p[f], city = fits('city'), zip = fits('zip');
+  R = [R.filter(r => city(r) && zip(r) && fits('county')(r)), R.filter(r => p.city && r.city === p.city), R.filter(r => p.zip && r.zip === p.zip), R].find(x => x.length);
   if (noDir) {
     const seen = new Set();
     for (const c of new Set(R.map(r => r.county))) {
@@ -164,59 +186,86 @@ export async function match(typed, { list, dirs }) {
     }
     if (seen.size > 1) reasons.push('direction');
   }
-  if (places(R).size > 1) reasons.push('house');
-  R = [...R].sort((a, b) => !!b.city - !!a.city || !!b.zip - !!a.zip); // the fullest row speaks for the house
+  if (places(R).length > 1) reasons.push('house');
+  R = fullest(R);
   if (reasons.length) {
-    const all = houses(R), many = all.length > 12;
+    const all = houses(R, p), many = all.length > 12;
     return { ask: { why: reasons[0], say: many ? `${all.length} houses fit. Add the city or ZIP and pull again.` : askWords(reasons[0], p), options: many ? [] : all }, p };
   }
-  const units = [...new Set(R.map(r => r.unit).filter(Boolean))], doors = new Set(R.map(home).filter(Boolean));
-  if (p.unit) {
-    const u = R.filter(r => r.unit === p.unit);
-    if (new Set(u.map(home)).size > 1) return { ask: { why: 'unit', say: `More than one building here has a unit ${p.unit}. Which one?`, options: unitList(u) }, p };
-    if (u.length) return { ok: u[0], unit: 'found', p };
-    if (units.length) return { ask: { why: 'unit', say: `Unit ${p.unit} isn't on the state list for this address. Which one is it?`, options: unitList(R) }, p };
-    return { ok: { ...R[0], unit: p.unit }, unit: 'typed', p };
+  return { ...door(R, p.unit, p.building), p };
+}
+/* Which door at one address. The typed unit and building are kept until the list confirms them or says it doesn't have them. */
+function door(R, unit, building, whole) {
+  if (building) {
+    const b = R.filter(r => r.building === building);
+    if (b.length) R = b;
+    else if (R.some(r => r.building)) return { ask: { why: 'unit', say: `Building ${building} isn't on the state list for this address. Which one is it?`, options: unitList(R) } };
+    else unit = ['BLDG ' + building, unit].filter(Boolean).join(' ');
   }
-  if (units.length || doors.size > 1) return { ask: { why: 'unit', say: 'This address has more than one unit. Which one?', options: unitList(R) }, p };
-  return { ok: R[0], unit: 'none', p };
+  const doors = new Set(R.map(home).filter(Boolean)), bare = R.find(r => !home(r));
+  if (unit) {
+    const u = R.filter(r => r.unit === unit);
+    if (new Set(u.map(home)).size > 1) return { ask: { why: 'unit', say: `More than one building here has a unit ${unit}. Which one?`, options: unitList(u) } };
+    if (u.length) return { ok: u[0], unit: 'found' };
+    if (R.some(r => r.unit)) return { ask: { why: 'unit', say: `Unit ${unit} isn't on the state list for this address. Which one is it?`, options: unitList(R) } };
+    if (doors.size > 1) return { ask: { why: 'unit', say: `This address has more than one building, and the list doesn't say which one has unit ${unit}. Which building?`, options: unitsOnly(R.filter(home)).map(o => ({ ...o, pick: { ...o.pick, want: unit } })) } };
+    return { ok: { ...R[0], unit }, unit: 'typed' };
+  }
+  if (whole && bare) return { ok: bare, unit: 'whole' };
+  if (building && doors.size === 1) return { ok: R[0], unit: 'found' };
+  if (R.some(r => r.unit) || doors.size > 1) return { ask: { why: 'unit', say: 'This address has more than one unit. Which one?', options: unitList(R) } };
+  return { ok: R[0], unit: 'none' };
+}
+/* Every row at this number whose street has this word. A cut-off answer is asked for again with whole words only. */
+async function named(list, num, name) {
+  const w = sql(core(name)), at = `AddrNum='${sql(num)}' AND `, got = await list(at + `StreetName LIKE '%${w}%'`);
+  return got.full ? list(at + `(StreetName='${w}' OR StreetName LIKE '${w} %' OR StreetName LIKE '% ${w}' OR StreetName LIKE '% ${w} %')`) : got;
 }
 const askWords = (w, p) => ({
   type: p.type ? 'That street type isn\'t on the state list at this number. Is it one of these?' : 'More than one street has this name. Which one?',
   direction: p.pre || p.post ? 'That N, S, E or W isn\'t on the state list at this number. Is it one of these?' : 'This street has more than one direction, and a neighbor\'s house could have the same number. Which one?',
   house: 'More than one house fits. Which one?',
 }[w]);
-function houses(R) { const m = new Map(); for (const r of R) if (!m.has(streetId(r) + r.city)) m.set(streetId(r) + r.city, { label: label(r, false), pick: pickOf({ ...r, unit: '', building: '' }) }); return [...m.values()]; }
+/* One choice for each place. What he typed for the unit goes along, and no two choices read the same. */
+function houses(R, p) {
+  const all = places(R).map(g => ({ r: g[0], label: label(g[0], false) }));
+  const same = o => all.filter(x => x.label === o.label).length > 1, add = f => { for (const [o, t] of all.filter(same).map(o => [o, f(o.r)])) o.label += t; };
+  add(r => ` (${nice(r.county)} County)`); add(r => (spot(r) ? ` (map spot ${r.lat.toFixed(4)}, ${r.lon.toFixed(4)})` : ''));
+  return all.map(o => ({ label: o.label, pick: { ...pickOf({ ...o.r, unit: '', building: '' }), want: p.unit, wantBldg: p.building } }));
+}
 // Units, plus the whole building when the list has the address by itself too.
 function unitList(R) { const bare = R.find(r => !home(r)); return unitsOnly(R.filter(home)).concat(bare ? [{ label: 'The whole building', pick: { ...pickOf(bare), whole: true } }] : []); }
 function unitsOnly(R) { const m = new Map(); for (const r of R) if (!m.has(home(r))) m.set(home(r), { label: label(r), pick: pickOf(r) }); return [...m.values()]; }
-const pickOf = r => ({ num: r.num, frac: r.frac, pre: r.pre, name: r.name, type: r.type, post: r.post, unit: r.unit, building: r.building, city: r.city, county: r.county, lon: r.lon, lat: r.lat });
+const pickOf = r => ({ num: r.num, frac: r.frac, pre: r.pre, name: r.name, type: r.type, post: r.post, unit: r.unit, building: r.building, city: r.city, zip: r.zip, county: r.county, lon: r.lon, lat: r.lat });
 
 /* A tapped option is looked up again on the state list, so the page can't invent a house. */
 export async function matchPick(k, { list }) {
-  const rows = (await list(`AddrNum='${sql(String(k.num))}' AND StreetName LIKE '%${sql(core(String(k.name)))}%'`)).map(fromRow)
-    .filter(r => ['num', 'frac', 'pre', 'name', 'type', 'post', 'county', 'city'].every(f => (r[f] || '') === (k[f] || '')));
+  const got = await named(list, String(k.num), String(k.name)), str = v => String(v || '').slice(0, 20);
+  const rows = fullest(got.map(fromRow).filter(r => ['num', 'frac', 'pre', 'name', 'type', 'post', 'county'].every(f => (r[f] || '') === (k[f] || '')) && !apart(r, k)));
   if (!rows.length) return { missing: true, say: 'Couldn\'t confirm this house on the state address list.' };
-  if (k.typedUnit && !rows.some(r => r.unit)) return { ok: { ...rows[0], unit: String(k.unit).slice(0, 20) }, unit: 'typed' };
+  if (k.want || k.wantBldg) return door(rows, str(k.want), str(k.building || k.wantBldg));
   if (k.unit || k.building) { const u = rows.find(r => r.unit === (k.unit || '') && r.building === (k.building || '')); return u ? { ok: u, unit: 'found' } : { missing: true, say: 'Couldn\'t confirm that unit.' }; }
-  if (rows.some(r => r.unit) || new Set(rows.map(home).filter(Boolean)).size > 1) {
-    const bare = rows.find(r => !home(r));
-    if (k.whole && bare) return { ok: bare, unit: 'whole' };
-    return { ask: { why: 'unit', say: 'This address has more than one unit. Which one?', options: unitList(rows) } };
-  }
-  return { ok: rows[0], unit: 'none' };
+  return door(rows, '', '', k.whole);
+}
+/* Name and type as one, so "Mountain View" matches however a list splits it. A line that leaves the type off isn't a match: "100 Maple" could be the Ct or the St. */
+const street = (name, type) => normName([name, type].filter(Boolean).join(' ')).split(' ').map(w => TYPE[w] || w).join(' ');
+/* Every way a list might spell this street. */
+export function spellings(h) {
+  const out = new Set([h.name, h.raw || h.name]);
+  for (const [a, b] of [['MTN', 'MOUNTAIN'], ['MT', 'MOUNT'], ['ST', 'SAINT']]) for (const n of [...out]) out.add(n.replace(new RegExp(`\\b${a}\\b`, 'g'), b)).add(n.replace(new RegExp(`\\b${b}\\b`, 'g'), a));
+  return [...out];
 }
 /* Does a county's own address line name this same house? A half number or a unit only the record has makes it another house. */
 export function sameHouse(h, s, needUnit = true) {
   const half = FRAC[clean(s.unit)] || normFrac(s.frac), unit = FRAC[clean(s.unit)] ? '' : normUnit(s.unit);
-  return h.num === String(+s.num || '') && (h.frac || '') === half && h.name === normName(s.name) && (h.pre || h.post) === (normDir(s.pre) || normDir(s.post)) && (!h.type || !normType(s.type) || h.type === normType(s.type)) && (!needUnit || (h.unit || '') === unit);
+  return h.num === String(+s.num || '') && (h.frac || '') === half && street(h.name, h.type) === street(s.name, normType(s.type)) && (h.pre || h.post) === (normDir(s.pre) || normDir(s.post)) && (!needUnit || (h.unit || '') === unit);
 }
 /* Reads a lot's one-line address: "100 E MAPLE CT UNIT B" or "100 E MAPLE CT B". Null when it isn't an address. */
 export function readLine(v) {
   const m = clean(v).replace(/[.,]/g, ' ').replace(/\s+/g, ' ').trim().match(/^0*(\d+)(?:\s+(1\/2|1\/4|3\/4))?\s+(.+)$/); if (!m) return null;
   let w = m[3], unit = ''; const u = w.match(/\s(?:(?:UNIT|APT|STE|SUITE)\s*#?|#)\s*([A-Z0-9/-]+)$/); if (u) { unit = u[1]; w = w.slice(0, u.index); }
   w = w.split(' '); const out = { num: m[1], frac: m[2] || '', pre: '', post: '', type: '', unit: '' };
-  if (w.length > 1 && DIR[w[0]] && !(w.length === 2 && TYPE[w[1]] && w[0].length > 2)) out.pre = DIR[w.shift()];
+  if (w.length > 1 && DIR[w[0]] && !isStreet(w)) out.pre = DIR[w.shift()];
   if (/^(?:CR|HWY) \d/.test(normName(w.join(' ')).trim())) return { ...out, name: normName(w.join(' ')), unit: normUnit(unit) }; // "COUNTY RD 82E" is all name
   if (w.length > 2 && DIR[w[w.length - 1]] && w[w.length - 1].length > 2 && TYPE[w[w.length - 2]]) out.post = DIR[w.pop()];
   const end = () => { const t = w.length > 1 && TYPE[w[w.length - 1]]; if (t) { out.type = t; w.pop(); } return !!t; };
@@ -228,8 +277,7 @@ export function readLine(v) {
 /* true: the lot is this house. false: it's another one. null: the lot has no address to compare. */
 export function sameLot(h, v) {
   const s = readLine(v); if (!s) return null;
-  if (s.num !== h.num || s.frac !== (h.frac || '') || (s.name !== h.name && s.name !== normName(h.name + ' ' + h.type))) return false;
-  if (s.type && h.type && s.type !== h.type) return false;
+  if (s.num !== h.num || s.frac !== (h.frac || '') || street(s.name, s.type) !== street(h.name, h.type)) return false;
   const mine = h.pre || h.post, its = s.pre || s.post;
   if (its ? its !== mine : mine && s.maybe !== mine) return false;
   const unit = s.unit || (s.maybe && s.maybe !== h.post ? s.maybe : '');

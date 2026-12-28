@@ -11,9 +11,10 @@ export async function fileRecord(env, county, h) {
   const id = String(h.parcel || '').replace(/\D/g, '');
   if (!id) return { state: 'none', why: 'No parcel number to look up.' };
   const from = `${NAME[county]} County's file dated ${about.date}`, all = ((await read(shard(id) + '.json')) || {})[id] || [];
+  if (all[0]?.bad) return { state: 'none', why: `${from} has a damaged row for this lot, so none of it is used.` };
   const rows = all.filter(r => (r.num ? sameHouse(h, r) : h.situsOk && h.unitOk !== false));
   if (!rows.length) return { state: 'none', why: `${from} has no house record under this exact address.` };
-  const make = r => ({ year: num(r.year) || null, size: num(r.size) || null, sizeName: about.sizeName, sizeSure: false, basement: num(r.fin) === null || num(r.unfin) === null ? null : (num(r.fin) || 0) + (num(r.unfin) || 0), finished: num(r.fin), stories: num(r.stories) || null, beds: num(r.beds), baths: num(r.baths) === null ? (r.baths || null) : String(num(r.baths)), units: num(r.units), from, style: r.style || '' });
+  const make = r => ({ year: num(r.year) || null, size: num(r.size) || null, sizeName: about.sizeName, sizeSure: false, basement: num(r.fin) === null || num(r.unfin) === null ? null : (num(r.fin) || 0) + (num(r.unfin) || 0), finished: num(r.fin), stories: num(r.stories) || null, beds: num(r.beds) || null, baths: num(r.baths) === null ? (r.baths || null) : num(r.baths) ? String(num(r.baths)) : null, units: num(r.units), from, style: r.style || '' });
   if (rows.length > 1) return { state: 'many', why: `${from} has ${rows.length} records under this address, so none is used.`, recs: rows.map(make) };
   return { state: 'ok', rec: make(rows[0]) };
 }

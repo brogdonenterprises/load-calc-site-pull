@@ -1,4 +1,4 @@
-import { match, matchPick, label, parse, streetId, norm } from './address.js';
+import { match, matchPick, label, parse, streetId, norm, apart } from './address.js';
 import { source, pull, read } from './facts.js';
 import { signedIn, keyOk } from './auth.js';
 import * as db from './store.js';
@@ -12,6 +12,7 @@ const HEAD = {
 const send = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...HEAD, 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const plain = (t, status) => new Response(t, { status, headers: { ...HEAD, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
 
+const tooMany = e => /exceeded.*(limit|quota)|D1_ERROR.*limit/i.test(String(e?.message));
 /* Any value at all turns the app off, except blank or 0. */
 const off = env => !/^0?$/.test(String(env.OFF ?? '').trim());
 
@@ -25,10 +26,10 @@ export default {
       if (p.startsWith('/api/')) return await api(req, env, u, p);
       const r = await env.ASSETS.fetch(req), h = new Headers(r.headers);
       for (const [k, v] of Object.entries(HEAD)) h.set(k, v);
-      h.set('cache-control', 'no-cache');
+      h.set('cache-control', /html/.test(h.get('content-type') || '') ? 'no-store' : 'no-cache'); // the browser keeps no copy of the page to show after sign-out
       return new Response(r.body, { status: r.status, headers: h });
     } catch (e) {
-      const limit = /exceeded.*(limit|quota)|D1_ERROR.*limit/i.test(String(e?.message));
+      const limit = tooMany(e);
       return send({ error: limit ? 'limit' : 'server' }, limit ? 429 : 500);
     }
   },
@@ -47,15 +48,15 @@ async function backup(req, env, p) {
     return send({
       app: 'load-calc', db: name, made: t, count: house.length, house, field: await get('SELECT * FROM field'), pull: await get('SELECT * FROM pull'), search: await get('SELECT * FROM search'), gone: await get('SELECT * FROM gone'),
       log: (await env.DB.prepare('SELECT * FROM log WHERE id>? ORDER BY id LIMIT 5000').bind(since).all()).results,
-      warn: house.filter(h => db.dates(h, t).warnDue).map(h => h.id), daily: daily && +daily,
+      warn: house.filter(h => db.dates(h, t).warnDue).map(h => h.id), daily: daily && +daily, began: await db.began(env, t), lateWarn: house.filter(h => db.dates(h, t).late).length,
     });
   }
   if (p === '/backup/report' && req.method === 'POST') {
     if (!(await keyOk(req, env.REPORT_KEY))) return plain('No.', 401);
     const b = await req.json().catch(() => ({})), run = [];
-    for (const x of (Array.isArray(b.emailed) ? b.emailed : []).slice(0, 5000)) {
-      const h = await db.byId(env, String(x));
-      if (h && db.dates(h, t).warnDue) run.push(env.DB.prepare('UPDATE house SET warned=? WHERE id=? AND warned IS NULL AND hold=0 AND opened=?').bind(t, h.id, h.opened), db.log(env, t, 'warning email reported', h.id));
+    if (Array.isArray(b.emailed) && b.emailed.length) { // two steps for any number of houses
+      const ids = JSON.stringify(b.emailed.slice(0, 5000).map(String)), due = `warned IS NULL AND hold=0 AND opened<=${t - db.KEEP + db.WARN} AND id IN (SELECT value FROM json_each(?1))`;
+      run.push(env.DB.prepare(`INSERT INTO log (at,event,house) SELECT ${t},'warning email reported',id FROM house WHERE ${due}`).bind(ids), env.DB.prepare(`UPDATE house SET warned=${t} WHERE ${due}`).bind(ids));
     }
     if (Number.isFinite(b.lastGood)) run.push(db.setMeta(env, 'lastGood', Math.min(b.lastGood, t)), db.setMeta(env, 'copies', +b.copies || 0));
     if (typeof b.problem === 'string') run.push(db.setMeta(env, 'backupProblem', b.problem.slice(0, 200)));
@@ -77,6 +78,12 @@ const view = h => {
   return { ...h, pulls: h.pulls.map(p => ({ at: p.at, failed: Object.entries(p.facts.parts).filter(([, v]) => v.state === 'failed').map(([k]) => k), lines: read(h.match || {}, p.facts).lines.map(l => [l.name, l.value, l.sure]) })), old, facts: F, read: read(h.match || { label: h.label }, F) };
 };
 
+/* Why a record isn't here: erased, joined to another one, or never known. */
+async function gone(env, hid) {
+  const g = await db.goneRow(env, hid);
+  return g ? send({ error: g.into_id ? 'joined' : 'erased', into: g.into_id || undefined }, 410) : send({ error: 'not found' }, 404);
+}
+
 async function api(req, env, u, p) {
   const t = await db.now(env), m = req.method;
   // A page on another site can't add this header, so it can't change anything here.
@@ -87,10 +94,10 @@ async function api(req, env, u, p) {
   if (p === '/api/state' && m === 'GET') {
     const rows = (await env.DB.prepare('SELECT id,label,opened,warned,hold FROM house').all()).results;
     const d = rows.map(h => ({ ...h, ...db.dates(h, t) }));
-    const lastGood = await db.meta(env, 'lastGood'), copies = +(await db.meta(env, 'copies') || 0), daily = await db.meta(env, 'daily'), first = rows.length ? Math.min(...rows.map(r => r.opened)) : t;
+    const lastGood = await db.meta(env, 'lastGood'), copies = +(await db.meta(env, 'copies') || 0), daily = await db.meta(env, 'daily'), first = await db.began(env, t);
     return send({
       now: t, test: env.TEST === '1', count: rows.length,
-      soon: d.filter(h => h.due).map(h => ({ id: h.id, label: h.label, due: h.due })), late: d.filter(h => h.late).length,
+      soon: d.filter(h => h.due).map(h => ({ id: h.id, label: h.label, due: h.due, late: h.due - h.eraseAfter > 2 * 86400e3 || undefined })), late: d.filter(h => h.late).length,
       backup: { lastGood: lastGood && +lastGood, copies, problem: await db.meta(env, 'backupProblem') || '', stale: (rows.length > 0 || copies > 0) && t - (+lastGood || first) > 2 * 86400e3 },
       // The job that erases old houses and gate codes should run every day.
       dailyLate: rows.length > 0 && t - (+daily || first) > 2 * 86400e3 ? +daily || 1 : 0,
@@ -100,9 +107,10 @@ async function api(req, env, u, p) {
     const rows = (await env.DB.prepare("SELECT h.*, (SELECT MAX(at) FROM search s WHERE s.house=h.id) searched, (SELECT typed FROM search s WHERE s.house=h.id ORDER BY at DESC LIMIT 1) typed, (SELECT COUNT(*) FROM pull p WHERE p.house=h.id) pulls, (SELECT COUNT(*) FROM field f WHERE f.house=h.id AND f.path LIKE 'ck.%' AND f.v='true') checks, (SELECT 1 FROM field f WHERE f.house=h.id AND f.path='notes' AND f.v NOT IN ('\"\"','null')) notes FROM house h ORDER BY h.opened DESC").all()).results;
     return send({ now: t, list: rows.map(h => ({ id: h.id, label: h.label, status: h.status, typed: h.typed, searched: h.searched || h.created, opened: h.opened, pulls: h.pulls, checks: h.checks, notes: !!h.notes, hold: !!h.hold, imported: !!h.imported, ...db.dates(h, t) })) });
   }
-  if (p === '/api/pull' && m === 'POST') return find(env, body, t);
+  if (p === '/api/pull' && m === 'POST') return req.headers.get('x-steps') ? steps(tell => find(env, body, t, tell)) : find(env, body, t);
   if (p === '/api/unconfirmed' && m === 'POST') {
-    const typed = String(body.typed || '').trim().slice(0, 200), q = parse(typed), rescue = /^[\w-]{8,60}$/.test(body.rescue || '') ? body.rescue : '';
+    const typed = String(body.typed || '').trim(), q = parse(typed), rescue = /^[\w-]{8,60}$/.test(body.rescue || '') ? body.rescue : '';
+    if (typed.length > 200) return send({ error: 'bad', say: LONG_ADDR }, 400);
     // Work left over from an erased house always gets a record of its own, so it can't land on somebody else's notes.
     if (rescue && !typed) return send({ error: 'bad' }, 400);
     if (!rescue && (!q.num || q.other)) return send({ error: 'bad', say: 'Type a Colorado address with a house number first.' }, 400);
@@ -112,7 +120,8 @@ async function api(req, env, u, p) {
   }
   if (p === '/api/all' && m === 'DELETE') {
     if (body.confirm !== 'DELETE ALL') return send({ error: 'bad' }, 400);
-    return send(await db.eraseAll(env, t));
+    const r = await db.eraseAll(env, t, { count: +body.count, held: body.held });
+    return r ? send(r) : send({ error: 'changed', say: 'The catalog changed since you were asked, so nothing was erased. Look at it again first.' }, 409);
   }
   if (p === '/api/import' && m === 'POST') return bring(env, body, t);
   if (p === '/api/test-clock' && m === 'POST') {
@@ -124,7 +133,7 @@ async function api(req, env, u, p) {
   const x = p.match(/^\/api\/house\/([0-9a-f-]{36})(?:\/(keep|hold|gate|join))?$/);
   if (!x) return send({ error: 'not found' }, 404);
   const hid = x[1], h = await db.byId(env, hid);
-  if (!h) { const g = await db.goneRow(env, hid); return g ? send({ error: g.into_id ? 'joined' : 'erased', into: g.into_id || undefined }, 410) : send({ error: 'not found' }, 404); }
+  if (!h) return gone(env, hid);
   if (!x[2] && m === 'GET') {
     if (u.searchParams.get('open') && (h.warned || t - h.opened > 3600e3)) await db.touch(env, hid, t); // looking at it counts as opening it
     return send({ house: view(await db.full(env, hid, t)) });
@@ -150,8 +159,9 @@ async function api(req, env, u, p) {
     return send({ house: view(await db.full(env, hid, t)) });
   }
   if (x[2] === 'gate' && m === 'PUT') {
-    const v = String(body.v || '').slice(0, 200), cur = await env.DB.prepare('SELECT v,ver FROM gate WHERE house=? AND erase_at>?').bind(hid, t).first();
-    if (cur && cur.ver !== body.ver && cur.v !== v) return send({ clash: { path: 'gate', mine: v, theirs: cur.v, ver: cur.ver } });
+    const v = String(body.v || '').slice(0, 200), cur = await env.DB.prepare('SELECT v,ver,erase_at FROM gate WHERE house=? AND erase_at>?').bind(hid, t).first();
+    if (cur && cur.ver !== body.ver && cur.v !== v) return send({ clash: { path: 'gate', mine: v, theirs: cur.v, ver: cur.ver, eraseAt: cur.erase_at } });
+    if (cur && cur.v === v) return send({ gate: { v, ver: cur.ver, eraseAt: cur.erase_at } }); // the same code keeps its own date
     // Typed offline: the 14 days count from when it was typed.
     const typedAt = Math.min(t, Math.max(t - db.GATE, t - Math.max(0, +body.age || 0)));
     if (!v || typedAt + db.GATE <= t) await env.DB.prepare('DELETE FROM gate WHERE house=?').bind(hid).run();
@@ -162,9 +172,27 @@ async function api(req, env, u, p) {
   return send({ error: 'not found' }, 404);
 }
 
+/* Sends the step it's on as it goes, one line each, and the answer as the last line. */
+function steps(work) {
+  const { readable, writable } = new TransformStream(), w = writable.getWriter(), line = x => w.write(new TextEncoder().encode(JSON.stringify(x) + '\n')).catch(() => {});
+  (async () => {
+    line({ step: 1 });
+    try { const r = await work(n => line({ step: n })); line({ status: r.status, body: await r.json() }); }
+    catch (e) { line({ status: tooMany(e) ? 429 : 500, body: { error: 'server' } }); }
+    await w.close().catch(() => {});
+  })();
+  return new Response(readable, { headers: { ...HEAD, 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' } });
+}
+const LONG_ADDR = 'That\'s too long for an address. Type only the house number, street and city.';
+/* Could these old words mean this house? Only enough to ask. */
+function reads(words, h) {
+  const q = parse(words), d = q.pre || q.post;
+  return q.num === h.num && (q.names || []).includes(h.name) && q.frac === (h.frac || '') && (!q.type || q.type === h.type) && (!d || d === (h.pre || h.post)) && (!q.unit || q.unit === h.unit) && (!q.city || !h.city || q.city === h.city) && (!q.zip || !h.zip || q.zip === h.zip);
+}
 /* One search. Every outcome is saved, including "couldn't find it". */
-async function find(env, body, t) {
-  const typed = String(body.q || '').trim().slice(0, 200), n = norm(typed), from = body.from ? String(body.from) : '';
+async function find(env, body, t, tell = () => {}) {
+  const typed = String(body.q || '').trim(), n = norm(typed), from = body.from ? String(body.from) : '', p = parse(typed);
+  if (typed.length > 200) return send({ error: 'bad', say: LONG_ADDR }, 400);
   let r, house;
   const note = async (status, extra) => {
     const h = await db.ensure(env, { key: 'typed|' + n, status, label: typed }, t); // a "not confirmed" house keeps its status and notes
@@ -174,7 +202,8 @@ async function find(env, body, t) {
   const known = n && await env.DB.prepare("SELECT h.* FROM search s JOIN house h ON h.id=s.house WHERE s.norm=? AND h.status IN ('found','unconfirmed') ORDER BY s.at DESC").bind(n).first();
   if (body.again) { // pull a saved house again
     const h = await db.byId(env, String(body.again));
-    if (!h?.match) return send({ error: 'not found' }, 404);
+    if (!h) return gone(env, String(body.again));
+    if (!h.match) return send({ error: 'not found' }, 404);
     r = { ok: JSON.parse(h.match), same: h };
   } else {
     if (!typed) return send({ error: 'bad', say: 'Type an address first: house number, street and city.' }, 400);
@@ -189,60 +218,78 @@ async function find(env, body, t) {
   if (r.missing) return note('missing', { missing: true, say: r.say });
   if (r.ask) return note('ask', { ask: r.ask });
 
-  const h = r.same ? r.ok : { ...r.ok, unitState: r.unit, typedCity: body.pick ? '' : r.p.city, typedZip: body.pick ? '' : r.p.zip };
+  const h = r.same ? r.ok : { ...r.ok, unitState: r.unit, typedCity: body.pick?.agreed ? '' : p.city, typedZip: body.pick?.agreed ? '' : p.zip }; // agreed: he was shown that they don't match, and said it's the house
   h.label = label(h);
-  const F = await pull(h, { fileRecord: (c, x) => fileRecord(env, c, x) });
+  tell(2);
+  const F = await pull(h, { tell, fileRecord: (c, x) => fileRecord(env, c, x) });
   if (!r.same) {
     const c = read(h, F);
     const P = F.parts.parcel;
     if (P.situsOk) h.label = label({ ...h, city: h.city || P.city, zip: h.zip || P.zip });
-    if (c.mismatch) return note('ask', { ask: { why: 'mismatch', say: c.mismatch + ' Is this the house?', options: [{ label: h.label, pick: { ...r.ok, whole: true, typedUnit: r.unit === 'typed' } }] } });
+    if (c.mismatch) return note('ask', { ask: { why: 'mismatch', say: c.mismatch + ' Is this the house?', options: [{ label: h.label, pick: { ...r.ok, ...(r.unit === 'typed' ? { unit: '', want: r.ok.unit } : {}), whole: true, agreed: true } }] } });
   }
-  const par = F.parts.parcel, lot = par.state === 'ok' && par.situsOk ? par.id : '', street = [streetId(h), h.building || '', h.unit || ''].join('|'), key = [h.county, lot, street, lot ? '' : h.city || ''].join('|');
+  const par = F.parts.parcel, lot = par.state === 'ok' && par.situsOk ? par.id : '', street = [streetId(h), h.building || '', h.unit || ''].join('|'), key = [h.county, lot, street, ...(lot ? [''] : [h.city || '', h.zip || '', [h.lat, h.lon].map(x => (+x || 0).toFixed(4)).join()])].join('|');
   let join = null;
   if (r.same) house = r.same;
   else {
     // A lot that couldn't load leaves the lot number out of the key, so look for the same address first.
     // Two lots with one address stay two records.
     const near = (await env.DB.prepare("SELECT * FROM house WHERE status='found' AND street=?").bind(street).all()).results
-      .filter(x => { const l = x.key.split('|')[1]; return l && lot ? l === lot : (JSON.parse(x.match).city || '') === (h.city || ''); });
+      .filter(x => { const l = x.key.split('|')[1]; return l && lot ? l === lot : !apart(JSON.parse(x.match), h); });
     const same = near.find(x => x.key === key) || (near.length === 1 ? near[0] : null);
     house = await db.ensure(env, { key: same ? same.key : key, status: 'found', label: h.label, match: h, street }, t);
-    // A record saved under these same words becomes this house. Under different words it might be another house, so the page asks.
-    for (const x of new Set([from, known?.status === 'unconfirmed' ? known.id : ''])) {
+    // A record saved under these same words becomes this house only if the words name one house by themselves: a town or ZIP, and no question asked.
+    // Anything else might be another house, so the page asks. Old notes under a matching address are offered too, while this house has none of its own.
+    const plain = !body.pick && (p.city || p.zip), empty = !(await env.DB.prepare('SELECT 1 FROM field WHERE house=?1 UNION SELECT 1 FROM gate WHERE house=?1').bind(house.id).first());
+    const olds = empty ? (await env.DB.prepare("SELECT id,label FROM house WHERE status='old'").all()).results.filter(o => reads(o.label, h)) : [];
+    for (const x of new Set([from, known?.status === 'unconfirmed' ? known.id : '', ...olds.map(o => o.id)])) {
       const o = x && x !== house.id ? await db.byId(env, x) : null; if (!o) continue;
-      if (norm(o.label) !== n) { if (['old', 'unconfirmed'].includes(o.status)) join = { id: o.id, label: o.label }; continue; }
+      if (norm(o.label) !== n || !plain || o.status === 'old') { if (['old', 'unconfirmed'].includes(o.status)) join ??= { id: o.id, label: o.label }; else if (norm(o.label) === n) await db.drop(env, x, t); continue; }
       if (!(await db.become(env, x, house, t))) await db.drop(env, x, t);
     }
     const typedOne = await env.DB.prepare('SELECT id FROM house WHERE key=?').bind('typed|' + n).first();
     if (typedOne) await db.drop(env, typedOne.id, t);
   }
+  const here = 'WHERE EXISTS (SELECT 1 FROM house WHERE id=?1)'; // a house erased while its records were loading stays erased
   await env.DB.batch([
-    env.DB.prepare('INSERT INTO pull (house,at,facts) VALUES (?,?,?)').bind(house.id, t, JSON.stringify(F)),
-    env.DB.prepare('INSERT INTO search (house,at,typed,norm) VALUES (?,?,?,?)').bind(house.id, t, typed || h.label, body.pick ? 'picked|' + n : n || norm(h.label)), // words that needed a question never name one house by themselves
+    env.DB.prepare(`INSERT INTO pull (house,at,facts) SELECT ?1,?2,?3 ${here}`).bind(house.id, t, JSON.stringify(F)),
+    env.DB.prepare(`INSERT INTO search (house,at,typed,norm) SELECT ?1,?2,?3,?4 ${here}`).bind(house.id, t, typed || h.label, body.pick ? 'picked|' + n : n || norm(h.label)), // words that needed a question never name one house by themselves
     env.DB.prepare('UPDATE house SET opened=?, warned=NULL WHERE id=?').bind(t, house.id), db.log(env, t, 'pulled', house.id),
   ]);
   const failed = Object.entries(F.parts).filter(([, v]) => v.state === 'failed').map(([k]) => k);
-  return send({ house: view(await db.full(env, house.id, t)), again: !!r.same, failedParts: failed, join });
+  const saved = await db.full(env, house.id, t);
+  return saved ? send({ house: view(saved), again: !!r.same, failedParts: failed, join }) : gone(env, house.id);
 }
 
+const count = s => s.split(/\s+/).filter(Boolean).length;
+const print = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36) + '-' + s.length; }; // a short fingerprint, so the same paste twice changes nothing
 /* Old notes come in under the address they were first saved with. Running it twice changes nothing. */
 async function bring(env, body, t) {
-  const list = Array.isArray(body.houses) ? body.houses : [], out = { added: 0, already: 0, words: 0, checks: 0, long: [] };
-  if (list.length > 20) return send({ error: 'bad', say: 'Too many at once.' }, 400); // the page sends a few at a time
+  const list = Array.isArray(body.houses) ? body.houses : [], out = { added: 0, already: 0, more: 0, words: 0, checks: 0, long: [] };
+  if (list.length > 8) return send({ error: 'bad', say: 'Too many at once.' }, 400); // the page sends a few at a time
   for (const o of list) {
     const name = String(o.address || '').trim().slice(0, 200) || 'Notes saved without an address', key = 'old|' + String(o.key || norm(name)).slice(0, 300);
-    const had = await env.DB.prepare('SELECT id FROM house WHERE oldkey=?').bind(key).first();
-    if (had) { out.already++; continue; }
-    const hid = db.id(), notes = String(o.notes || ''), cks = (Array.isArray(o.checks) ? o.checks : []).filter(c => /^[a-z]{1,12}$/.test(c));
+    const notes = String(o.notes || ''), cks = (Array.isArray(o.checks) ? o.checks : []).filter(c => /^[a-z]{1,12}$/.test(c)), mark = 'old notes brought in ' + print(notes + '|' + [...cks].sort());
+    const had = await env.DB.prepare("SELECT id, (SELECT v FROM field f WHERE f.house=h.id AND path='notes') v, EXISTS (SELECT 1 FROM log l WHERE l.house=h.id AND l.event=?2) seen, (SELECT COUNT(*) FROM json_each(?3) j WHERE NOT EXISTS (SELECT 1 FROM field f WHERE f.house=h.id AND f.path='ck.'||j.value)) newck FROM house h WHERE oldkey=?1").bind(key, mark, JSON.stringify(cks)).first();
+    if (had) { // the same address from another device: words and checks it doesn't have yet are added, never dropped
+      const was = JSON.parse(had.v || '""') || '', all = [was, notes].filter(Boolean).join('\n'), words = notes.trim() && !was.includes(notes.trim());
+      if (had.seen || (!words && !had.newck)) { out.already++; continue; }
+      if (JSON.stringify(all).length > db.LONG) { out.long.push(name); continue; }
+      await env.DB.batch([
+        ...(words ? [env.DB.prepare("INSERT INTO field VALUES (?1,'notes',?2,1,?3) ON CONFLICT(house,path) DO UPDATE SET v=excluded.v, ver=ver+1, at=excluded.at").bind(had.id, JSON.stringify(all), t)] : []),
+        env.DB.prepare("INSERT OR IGNORE INTO field (house,path,v,ver,at) SELECT ?1,'ck.'||value,'true',1,?2 FROM json_each(?3)").bind(had.id, t, JSON.stringify(cks)), db.log(env, t, mark, had.id),
+      ]);
+      out.more++; if (words) out.words += count(notes); out.checks += had.newck; continue;
+    }
+    const hid = db.id();
     if (JSON.stringify(notes).length > db.LONG) { out.long.push(name); continue; } // never cut: he's told which one didn't fit
     await env.DB.batch([
       env.DB.prepare("INSERT INTO house (id,key,oldkey,status,label,created,opened,imported) VALUES (?1,?2,?2,'old',?3,?4,?4,1)").bind(hid, key, name, t),
       ...(notes ? [env.DB.prepare("INSERT INTO field VALUES (?,'notes',?,1,?)").bind(hid, JSON.stringify(notes), t)] : []),
       env.DB.prepare("INSERT OR IGNORE INTO field (house,path,v,ver,at) SELECT ?1,'ck.'||value,'true',1,?2 FROM json_each(?3)").bind(hid, t, JSON.stringify(cks)),
-      db.log(env, t, 'old notes brought in', hid),
+      db.log(env, t, mark, hid),
     ]);
-    out.added++; out.words += notes.split(/\s+/).filter(Boolean).length; out.checks += cks.length;
+    out.added++; out.words += count(notes); out.checks += cks.length;
   }
   return send(out);
 }

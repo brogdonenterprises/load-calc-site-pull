@@ -1,6 +1,6 @@
 // Pulls facts for one matched house. Every part answers "ok", "none" (looked, nothing there) or "failed" (couldn't load).
 // Nothing here ever asks a county for an owner's name or mailing address: outFields lists are spelled out.
-import { sameHouse, normName, normType, normDir, sameLot, lotUnit } from './address.js';
+import { sameHouse, normName, normDir, sameLot, lotUnit, spellings } from './address.js';
 
 const OIT = 'https://gis.colorado.gov/Public/rest/services';
 export const SVC = {
@@ -23,18 +23,21 @@ export async function ask(url, params, tries = 2) {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const j = await r.json();
     if (j.error || !Array.isArray(j.features)) throw new Error('service error');
+    j.features.full = !!j.exceededTransferLimit || j.features.length >= +(params.resultRecordCount || Infinity); // there may be more than it sent
     return j.features;
   } catch (e) { if (i >= tries) throw e; }
 }
 const ADDR = 'County,AddrNum,NumSuf,St_PreMod,PreDir,PreType,StreetName,PostType,PostDir,Building,Unit,PlaceName,Zipcode,Latitude,Longitude';
 export const source = {
-  list: async where => (await ask(SVC.address, { where, outFields: ADDR, resultRecordCount: 1000 })).map(f => f.attributes),
+  list: async where => { const got = await ask(SVC.address, { where, outFields: ADDR, resultRecordCount: 1000 }), rows = got.map(f => f.attributes); rows.full = got.full; return rows; },
   dirs: async where => (await ask(SVC.address, { where, outFields: 'PreDir,PostDir', returnDistinctValues: 'true' }))
     .map(f => normDir(f.attributes.PreDir) || normDir(f.attributes.PostDir)),
 };
 const at = (lon, lat) => ({ geometry: `${lon},${lat}`, geometryType: 'esriGeometryPoint', inSR: 4326, outSR: 4326, spatialRel: 'esriSpatialRelIntersects' });
 const num = v => (v === null || v === undefined || v === '' || !Number.isFinite(+v) ? null : +v);
 const q = s => String(s).replace(/'/g, "''");
+
+const names = h => spellings(h).map(n => `'${q(n)}'`).join(',');
 
 /* geometry, in feet around a point */
 const flat = (lat0, lon0) => { const ky = 364567, kx = ky * Math.cos(lat0 * Math.PI / 180); return p => [(p[0] - lon0) * kx, (p[1] - lat0) * ky]; };
@@ -55,9 +58,9 @@ export const words = s => {
 const COUNTY = {
   async DENVER(h) {
     if (!h.parcel || !h.situsOk) return { state: 'none', why: 'No lot matched this address, so no county record is used.' };
-    const rows = (await ask(SVC.denver, { where: `SITE_NBR=${+h.num} AND SITE_NAME='${q(h.name)}'`, outFields: 'PARID,CD,OFCARD,SITE_NBR,SITE_DIR,SITE_NAME,SITE_MODE,SITE_MORE,AREA_ABG,BSMT_AREA,FBSMT_SQFT,STORY,BED_RMS,FULL_B,HLF_B,CCYRBLT,UNITS' })).map(f => f.attributes);
+    const rows = (await ask(SVC.denver, { where: `SITE_NBR=${+h.num} AND SITE_NAME IN (${names(h)})`, outFields: 'PARID,CD,OFCARD,SITE_NBR,SITE_DIR,SITE_NAME,SITE_MODE,SITE_MORE,AREA_ABG,BSMT_AREA,FBSMT_SQFT,STORY,BED_RMS,FULL_B,HLF_B,CCYRBLT,UNITS' })).map(f => f.attributes);
     return one(rows.filter(r => sameHouse(h, { num: r.SITE_NBR, pre: r.SITE_DIR, name: r.SITE_NAME, type: r.SITE_MODE, unit: r.SITE_MORE }) && r.PARID === h.parcel), r => ({
-      year: num(r.CCYRBLT) || null, size: num(r.AREA_ABG) || null, sizeName: '"Area above ground" in the city record', sizeSure: false, basement: num(r.BSMT_AREA), finished: num(r.FBSMT_SQFT), stories: num(r.STORY) || null, beds: num(r.BED_RMS), baths: num(r.FULL_B) === null ? null : r.FULL_B + ' full, ' + (num(r.HLF_B) || 0) + ' half', units: num(r.UNITS), from: 'City of Denver property records',
+      year: num(r.CCYRBLT) || null, size: num(r.AREA_ABG) || null, sizeName: '"Area above ground" in the city record', sizeSure: false, basement: num(r.BSMT_AREA), finished: num(r.FBSMT_SQFT), stories: num(r.STORY) || null, beds: num(r.BED_RMS) || null, baths: !num(r.FULL_B) && !num(r.HLF_B) ? null : (num(r.FULL_B) || 0) + ' full, ' + (num(r.HLF_B) || 0) + ' half', units: num(r.UNITS), from: 'City of Denver property records',
     }));
   },
   async JEFFERSON(h) {
@@ -71,9 +74,9 @@ const COUNTY = {
     if (!h.parcel) return { state: 'none', why: 'No parcel number to look up.' };
     if (!h.situsOk || !h.unitOk) return { state: 'none', why: h.situsOk ? 'The county\'s record is for the whole lot, not this unit.' : 'The lot\'s address doesn\'t match this house.' };
     const pin = h.parcel.replace(/\D/g, '');
-    const rows = (await ask(SVC.adams, { where: `parcelnb='${pin.padStart(13, '0')}'`, outFields: 'parcelnb,bldgid,bltasdesc,proptype,yrblt,sf,bedrooms,baths,bsmntsf,finbsmntsf' })).map(f => f.attributes).filter(r => /RESID/i.test(r.proptype || 'RESID'));
+    const rows = (await ask(SVC.adams, { where: `parcelnb='${pin.padStart(13, '0')}'`, outFields: 'parcelnb,bldgid,bltasdesc,proptype,yrblt,sf,bedrooms,baths,bsmntsf,finbsmntsf' })).map(f => f.attributes).filter(r => /RESID/i.test(r.proptype || 'RESID') && String(r.parcelnb).replace(/^0+/, '') === pin.replace(/^0+/, ''));
     return one(rows, r => ({
-      year: num(r.yrblt) || null, size: num(r.sf) || null, sizeName: '"SF" in the county record', sizeSure: false, basement: num(r.bsmntsf), finished: num(r.finbsmntsf), stories: words(r.bltasdesc), beds: num(r.bedrooms), baths: num(r.baths) === null ? null : String(r.baths), units: null, from: 'Adams County property records', style: r.bltasdesc || '',
+      year: num(r.yrblt) || null, size: num(r.sf) || null, sizeName: '"SF" in the county record', sizeSure: false, basement: num(r.bsmntsf), finished: num(r.finbsmntsf), stories: words(r.bltasdesc), beds: num(r.bedrooms) || null, baths: num(r.baths) ? String(r.baths) : null, units: /DUPLEX/i.test(r.bltasdesc) ? 2 : /TRI-?PLEX/i.test(r.bltasdesc) ? 3 : /(?:FOUR|4)[- ]?PLEX/i.test(r.bltasdesc) ? 4 : null, from: 'Adams County property records', style: r.bltasdesc || '',
     }));
   },
 };
@@ -86,7 +89,8 @@ const FILE = { DOUGLAS: 1, BOULDER: 1 };
 
 export async function pull(h, env) {
   const F = { when: Date.now(), parts: {} }, P = F.parts;
-  const part = async (name, fn) => { try { P[name] = await fn(); } catch { P[name] = { state: 'failed' }; } return P[name]; };
+  const wait = new Set(), tell = () => { if (wait.size === 1 && wait.has('county')) env?.tell?.(3); }; // only the county is left
+  const part = async (name, fn) => { wait.add(name); try { P[name] = await fn(); } catch { P[name] = { state: 'failed' }; } wait.delete(name); tell(); return P[name]; };
   const pt = [h.lon, h.lat], here = at(h.lon, h.lat);
   const parcel = part('parcel', async () => {
     const rows = (await ask(SVC.parcel, { ...here, outFields: 'OBJECTID,countyName,parcel_id,account,situsAdd,sitAddCty,sitAddZip,landSqft,URL' }))
@@ -138,9 +142,11 @@ export async function pull(h, env) {
       const C = await city;
       if (C.state === 'failed') return { state: 'failed' };
       if (C.name !== 'Denver') return { state: 'closed' };
-      const rows = (await ask(SVC.permits, { where: `ADDRESS_NUMBER=${+h.num} AND ADDRESS_STREETNAME='${q(h.name)}'`, outFields: 'DATE_ISSUED,PERMIT_NUM,CLASS,VALUATION,FINAL_DATE,CANCEL,ADDRESS_STREETDIR,ADDRESS_STREETTYPE,ADDRESS_UNIT', orderByFields: 'DATE_ISSUED DESC', resultRecordCount: 200 })).map(f => f.attributes)
-        .filter(r => sameHouse(h, { num: h.num, pre: r.ADDRESS_STREETDIR, name: h.name, type: r.ADDRESS_STREETTYPE, unit: r.ADDRESS_UNIT }, !!h.unit) && normType(r.ADDRESS_STREETTYPE) === h.type);
-      return { state: rows.length ? 'ok' : 'none', list: rows.map(r => ({ on: r.DATE_ISSUED, id: r.PERMIT_NUM, kind: r.CLASS, value: num(r.VALUATION), final: r.FINAL_DATE || null, canceled: r.CANCEL || null, unit: r.ADDRESS_UNIT || '' })) };
+      const got = await ask(SVC.permits, { where: `ADDRESS_NUMBER=${+h.num} AND ADDRESS_STREETNAME IN (${names(h)})`, outFields: 'ADDRESS_NUMBER,ADDRESS_STREETNAME,DATE_ISSUED,PERMIT_NUM,CLASS,VALUATION,FINAL_DATE,CANCEL,ADDRESS_STREETDIR,ADDRESS_STREETTYPE,ADDRESS_UNIT', orderByFields: 'DATE_ISSUED DESC', resultRecordCount: 1000 });
+      const rows = got.map(f => f.attributes)
+        .filter(r => sameHouse(h, { num: r.ADDRESS_NUMBER, pre: r.ADDRESS_STREETDIR, name: r.ADDRESS_STREETNAME, type: r.ADDRESS_STREETTYPE, unit: r.ADDRESS_UNIT }, !!h.unit));
+      if (got.full && !rows.length) return { state: 'failed' }; // a cut-off list can't prove there are none
+      return { state: rows.length ? 'ok' : 'none', more: got.full || undefined, list: rows.map(r => ({ on: r.DATE_ISSUED, id: r.PERMIT_NUM, kind: r.CLASS, value: num(r.VALUATION), final: r.FINAL_DATE || null, canceled: r.CANCEL || null, unit: r.ADDRESS_UNIT || '' })) };
     }),
   ]);
   // Which way the front faces: from the house toward the street it's named for. Always a guess.
