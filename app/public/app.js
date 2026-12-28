@@ -553,7 +553,7 @@ setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 60
 (async () => {
   try { localStorage.setItem('lc:try', '1'); localStorage.removeItem('lc:try'); } catch { refuses = true; }
   await claim(); const c = get('house');
-  if (c?.gate && c.gate.eraseAt <= Date.now()) { c.gate = null; put('house', c); } // only a copy: the server has the real one and its date
+  if (c?.gate && c.gate.eraseAt <= Math.max(Date.now(), clock(c))) { c.gate = null; put('house', c); } // only a copy: the server has the real one and its date
   let id = c?.id; try { id = sessionStorage.getItem('lc:open') || id; } catch { /* fine */ }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   draw(); if (id) await open(id);
