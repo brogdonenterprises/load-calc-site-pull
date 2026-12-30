@@ -19,6 +19,8 @@ const off = env => !/^0?$/.test(String(env.OFF ?? '').trim());
 export default {
   async fetch(req, env) {
     const u = new URL(req.url), p = u.pathname;
+    // Cloudflare's free address also answers without the lock (http). Nothing is served that way.
+    if (u.protocol === 'http:' && !/^(localhost|127\.0\.0\.1)$/.test(u.hostname)) { u.protocol = 'https:'; return new Response(null, { status: 301, headers: { ...HEAD, location: u.href } }); }
     if (off(env)) return plain('This app is turned off.', 503);
     try {
       if (p.startsWith('/backup/')) return await backup(req, env, p);

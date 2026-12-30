@@ -28,3 +28,9 @@ L[161] = { run: async C => { // makeKeys and turnOn: good keys, never swapped or
   must(g.G.clock.join() === 'collect' && g.G.every === 6, 'timers: ' + g.G.clock); must(g.G.files.some(f => /^load-calc-.*json$/.test(f.name)), 'no copy in Drive');
 },
 bad: [b([G, 'if (!p.getProperty(k)) p.setProperty(k,', 'p.setProperty(k,']), b([G, "if (Number(p.getProperty('LAST_GOOD') || 0) < t)", 'if (false)']), b([G, "if (!ScriptApp.getProjectTriggers().some(function (g) { return g.getHandlerFunction() === 'collect'; })) ", '']), b([G, "console.log('Both keys are made.", "console.log(p.getProperty('READ_KEY') + 'Both keys are made."])] };
+L[162] = { run: async C => { // an address opened without the lock (http) is sent to https, with nothing on it
+  const { S } = await C.up(world()), ask = (at, headers) => S.mf.dispatchFetch('http://app.example' + at, { redirect: 'manual', headers });
+  for (const [at, h] of [['/backup/export', { authorization: 'Bearer ' + BACKUP }], ['/api/list', { 'cf-access-jwt-assertion': S.jwt }], ['/', { 'cf-access-jwt-assertion': S.jwt }]]) { const r = await ask(at, h), t = await r.text(); must(r.status === 301 && r.headers.get('location') === 'https://app.example' + at && !t, `${at} answered ${r.status} over http`); }
+  must(!(await dump(S)).log.length, 'a copy was read over http'); must((await S.mf.dispatchFetch('https://app.example/api/list', { headers: { 'cf-access-jwt-assertion': S.jwt } })).status === 200, 'https stopped working');
+},
+bad: [b([I, "if (u.protocol === 'http:' &&", 'if (false &&']), b([I, "if (u.protocol === 'http:' &&", "if (!p.startsWith('/backup/') && u.protocol === 'http:' &&"])] };
