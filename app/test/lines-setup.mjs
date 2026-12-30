@@ -31,6 +31,7 @@ bad: [b([G, 'if (!p.getProperty(k)) p.setProperty(k,', 'p.setProperty(k,']), b([
 L[162] = { run: async C => { // an address opened without the lock (http) is sent to https, with nothing on it
   const { S } = await C.up(world()), ask = (at, headers) => S.mf.dispatchFetch('http://app.example' + at, { redirect: 'manual', headers });
   for (const [at, h] of [['/backup/export', { authorization: 'Bearer ' + BACKUP }], ['/api/list', { 'cf-access-jwt-assertion': S.jwt }], ['/', { 'cf-access-jwt-assertion': S.jwt }]]) { const r = await ask(at, h), t = await r.text(); must(r.status === 301 && r.headers.get('location') === 'https://app.example' + at && !t, `${at} answered ${r.status} over http`); }
+  for (const h of [{ 'cf-visitor': '{"scheme":"http"}' }, { 'x-forwarded-proto': 'http' }]) { const r = await S.mf.dispatchFetch('https://app.example/backup/export', { redirect: 'manual', headers: { ...h, authorization: 'Bearer ' + BACKUP } }); must(r.status === 301, 'Cloudflare said http, and it still answered ' + r.status); }
   must(!(await dump(S)).log.length, 'a copy was read over http'); must((await S.mf.dispatchFetch('https://app.example/api/list', { headers: { 'cf-access-jwt-assertion': S.jwt } })).status === 200, 'https stopped working');
 },
-bad: [b([I, "if (u.protocol === 'http:' &&", 'if (false &&']), b([I, "if (u.protocol === 'http:' &&", "if (!p.startsWith('/backup/') && u.protocol === 'http:' &&"])] };
+bad: [b([I, "u.protocol === 'http:' ||", '']), b([I, "|| /\"http\"/.test(req.headers.get('cf-visitor') || '')", '']), b([I, "|| req.headers.get('x-forwarded-proto') === 'http'", '']), b([I, 'if (open && !', "if (!p.startsWith('/backup/') && open && !"])] };
