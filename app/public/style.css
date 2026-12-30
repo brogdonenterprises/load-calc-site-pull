@@ -21,6 +21,7 @@ button.main{background:var(--main);color:var(--on)}button.danger{border-color:va
 :focus-visible{outline:3px solid #e08a00;outline-offset:2px}
 a{color:var(--main)}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.row>input{flex:1 1 220px;width:auto;min-width:0}.end{justify-content:flex-end;margin-top:16px}
+#find .row{position:relative}#under{position:absolute;z-index:1050;top:calc(100% + 4px);left:0;right:0;background:var(--card);border:1.5px solid var(--main);border-radius:10px;box-shadow:0 8px 24px #0005;overflow:hidden}#guesses{list-style:none;margin:0;padding:0}#guesses li{display:flex;align-items:center;min-height:48px;padding:10px 14px;cursor:pointer;border-top:1px solid var(--line);touch-action:manipulation}#guesses li:first-child{border:0}#guesses li:hover,#guesses li[aria-selected=true]{background:var(--main);color:var(--on)}#guessnote{margin:0;padding:10px 14px;border-top:1px solid var(--line)}#guessnote:empty{display:none}
 .small,.note{font-size:15px;color:var(--soft);margin:6px 0 0}.err{color:var(--bad);font-weight:650;margin:8px 0 0}.err::before{content:"⚠ "}
 #status:empty,#status:not(:empty)+#x{display:none}#status{margin:10px 0 0;font-weight:650}
 .chip{display:inline-block;font-size:14px;font-weight:700;border-radius:99px;padding:2px 10px;white-space:nowrap}

@@ -1,4 +1,4 @@
-import { match, matchPick, label, parse, streetId, norm, apart } from './address.js';
+import { match, matchPick, guess, label, parse, streetId, norm, apart } from './address.js';
 import { source, pull, read } from './facts.js';
 import { signedIn, keyOk } from './auth.js';
 import * as db from './store.js';
@@ -106,6 +106,10 @@ async function api(req, env, u, p) {
   if (p === '/api/list' && m === 'GET') {
     const rows = (await env.DB.prepare("SELECT h.*, (SELECT MAX(at) FROM search s WHERE s.house=h.id) searched, (SELECT typed FROM search s WHERE s.house=h.id ORDER BY at DESC LIMIT 1) typed, (SELECT COUNT(*) FROM pull p WHERE p.house=h.id) pulls, (SELECT COUNT(*) FROM field f WHERE f.house=h.id AND f.path LIKE 'ck.%' AND f.v='true') checks, (SELECT 1 FROM field f WHERE f.house=h.id AND f.path='notes' AND f.v NOT IN ('\"\"','null')) notes FROM house h ORDER BY h.opened DESC").all()).results;
     return send({ now: t, list: rows.map(h => ({ id: h.id, label: h.label, status: h.status, typed: h.typed, searched: h.searched || h.created, opened: h.opened, pulls: h.pulls, checks: h.checks, notes: !!h.notes, hold: !!h.hold, imported: !!h.imported, ...db.dates(h, t) })) });
+  }
+  if (p === '/api/guess' && m === 'POST') { // nothing typed here is saved, and it's sent in the body so it never shows in an address line
+    const q = String(body.q || ''); if (q.length > 200) return send({ list: [] });
+    try { return send(await guess(q, source.near)); } catch { return send({ list: [], down: true }); }
   }
   if (p === '/api/pull' && m === 'POST') return req.headers.get('x-steps') ? steps(tell => find(env, body, t, tell)) : find(env, body, t);
   if (p === '/api/unconfirmed' && m === 'POST') {

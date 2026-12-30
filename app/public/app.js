@@ -193,7 +193,7 @@ const clear = keepCopy => { H = null; result = null; undo = null; join = null; o
 let from = '', asked = ''; // a second tap on the same address is ignored; a new address takes over
 async function pull(body) {
   const me = ++seq, q = $('#q').value.trim();
-  $('#qerr').hidden = true;
+  noGuess(); $('#qerr').hidden = true;
   if (!q && !body?.again) { $('#qerr').textContent = 'Type an address first: house number, street and city.'; $('#qerr').hidden = false; $('#q').setAttribute('aria-invalid', 'true'); $('#q').focus(); return; }
   $('#q').removeAttribute('aria-invalid');
   const dr = draft(), words = body?.q || q;
@@ -511,7 +511,32 @@ function go(t) {
 document.addEventListener('input', e => { const p = e.target.dataset?.path; if (!p || e.target.type === 'checkbox') return; if (p === 'gate') { set('gate', e.target.value); $('#gatenote').textContent = e.target.value ? `Erases ${date(Date.now() + 14 * DAY)}. Never copied or backed up.` : 'Erases 14 days after you type it. Never copied or backed up. Keep codes out of Notes.'; } else set(p, e.target.value); });
 document.addEventListener('change', e => { const p = e.target.dataset?.path; if (p && e.target.type === 'checkbox') { undo = null; set(p, e.target.checked); $('#undo')?.remove(); } });
 $('#find').addEventListener('submit', e => { e.preventDefault(); if (!busy || $('#q').value.trim() !== asked) pull(); });
-$('#q').addEventListener('input', () => { $('#qerr').hidden = true; });
+/* Guesses under the address box. They only fill in the typing: the app still looks the house up on the state list. */
+const G = { n: 0, list: [], on: -1, at: 0, timer: 0, stop: null };
+function noGuess() { G.n++; clearTimeout(G.timer); G.stop?.abort(); G.list = []; G.on = -1; $('#under').hidden = true; $('#q').setAttribute('aria-expanded', 'false'); $('#q').removeAttribute('aria-activedescendant'); }
+function showGuess(list, note) {
+  G.list = list; G.on = -1; G.at = Date.now(); $('#q').removeAttribute('aria-activedescendant');
+  fill('#guesses', list.map((o, i) => el('li', { role: 'option', id: 'g' + i, 'aria-selected': 'false', onclick: () => { if (Date.now() - G.at > 350) takeGuess(o); } }, o.label))); // a tap just as the list changes could land on the wrong house
+  $('#guessnote').textContent = note; $('#under').hidden = !list.length && !note; $('#q').setAttribute('aria-expanded', String(!!list.length));
+}
+function takeGuess(o) { $('#q').value = o.label; noGuess(); $('#q').blur(); pull({ pick: o.pick, q: o.label }); }
+function mark(i) { G.on = i; document.querySelectorAll('#guesses li').forEach((l, j) => l.setAttribute('aria-selected', String(i === j))); if (i < 0) $('#q').removeAttribute('aria-activedescendant'); else { $('#q').setAttribute('aria-activedescendant', 'g' + i); $('#g' + i).scrollIntoView({ block: 'nearest' }); } }
+async function guess() {
+  const q = $('#q').value.trim(), me = ++G.n; G.stop?.abort(); if (!/^\d+\s+\S/.test(q)) return noGuess();
+  G.stop = new AbortController();
+  try {
+    const slow = setTimeout(() => G.stop?.abort('slow'), 7000), r = await api('/api/guess', { method: 'POST', body: { q }, signal: G.stop.signal }).finally(() => clearTimeout(slow)); if (me !== G.n) return;
+    if (r.wait) return noGuess();
+    showGuess(r.list, r.down ? 'No guesses right now. Type the whole address and tap Pull.' : !r.list.length ? 'No match on the state list so far. Keep typing, or tap Pull.' : r.more ? 'More houses fit. Keep typing to narrow it.' : '');
+  } catch { if (me === G.n) showGuess([], 'No guesses right now. Type the whole address and tap Pull.'); }
+}
+$('#q').addEventListener('input', () => { $('#qerr').hidden = true; clearTimeout(G.timer); if (!$('#q').value.trim()) return noGuess(); G.timer = setTimeout(guess, 250); });
+$('#q').addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('#under').hidden) { e.preventDefault(); noGuess(); }
+  else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && G.list.length) { e.preventDefault(); const n = G.list.length + 1; mark((G.on + 1 + (e.key === 'ArrowDown' ? 1 : n - 1)) % n - 1); }
+  else if (e.key === 'Enter' && G.on >= 0) { e.preventDefault(); takeGuess(G.list[G.on]); }
+});
+for (const t of ['pointerdown', 'focusin']) document.addEventListener(t, e => { if (!e.target.closest?.('#q,#under')) noGuess(); });
 document.querySelectorAll('nav [data-tab]').forEach(b => b.addEventListener('click', () => go(b.dataset.tab)));
 document.addEventListener('keydown', e => { if (e.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName) && !$('#dlg').open) { e.preventDefault(); go('house'); $('#q').focus(); } });
 async function state() { try { info = await api('/api/state'); $('#testbar').hidden = !info.test; } catch (e) { if (e.net) net = e.net; } drawNotices(); count(); if (tab === 'catalog') care(); }

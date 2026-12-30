@@ -285,3 +285,26 @@ export function sameLot(h, v) {
   return true;
 }
 export const lotUnit = v => { const s = readLine(v); return s ? s.unit || s.maybe || '' : ''; };
+
+/* Guesses while he types, from the state list, nearest Denver first. Only a help for typing: a tapped guess is looked up again like any other choice.
+   near(where) returns rows. Result: {list:[{label,pick}], more}, or {wait:true} when there isn't enough typed yet. */
+const spelledOut = { FIRST: '1ST', SECOND: '2ND', THIRD: '3RD', FOURTH: '4TH', FIFTH: '5TH', SIXTH: '6TH', SEVENTH: '7TH', EIGHTH: '8TH', NINTH: '9TH', TENTH: '10TH' };
+const bare = s => String(s || '').toUpperCase().replace(/[.']/g, '').split(/[^A-Z0-9/]+/).filter(Boolean);
+export async function guess(typed, near, most = 6) {
+  const all = String(typed || '').toUpperCase().replace(/[\u2018\u2019]/g, "'").replace(/½/g, ' 1/2').replace(/¼/g, ' 1/4').replace(/¾/g, ' 3/4').replace(/#/g, ' UNIT '), m = all.match(/^\s*(\d{1,6})(?:\s+(1\/2|1\/4|3\/4))?\s+(.+)$/);
+  if (!m) return { wait: true };
+  const num = String(+m[1]), w = m[3].replace(/[^A-Z0-9'/]+/g, ' ').trim().split(' '), dir = w.length > 1 && DIR[w[0]] && !isStreet(w);
+  let first = w[dir ? 1 : 0] || ''; first = spelledOut[first] || first;
+  if (first.replace(/[^A-Z0-9]/g, '').length < (/^\d/.test(first) ? 1 : 2)) return { wait: true };
+  const got = await near(`AddrNum='${num}' AND StreetName LIKE '${sql(first)}%'`), words = bare(w.map(x => spelledOut[x] || x).join(' '));
+  // Every word typed has to start a word of the address, in order. "E", "East", "Ave" and "Avenue" all count.
+  const says = (r, x) => {
+    const d = v => Object.keys(DIR).filter(k => DIR[k] === v), t = v => (TYPE_WORDS[v] || v).split(' '), one = v => bare(v).map(y => [y]);
+    const T = [...(r.pre ? [d(r.pre)] : []), ...one(r.raw), ...(r.type ? [t(r.type)] : []), ...(r.post ? [d(r.post)] : []), ...(r.building ? [['BLDG', 'BUILDING'], ...one(r.building)] : []), ...(r.unit ? [['UNIT', 'APT', 'STE', 'SUITE'], ...one(r.unit)] : []), ...one(r.city), ...one(r.county), ['CO', 'COLORADO'], ...one(r.zip)];
+    let i = 0; for (const o of T) if (i < x.length && o.some(y => y.startsWith(x[i]) && (!/^\d{5}$/.test(y) || x[i].length > 2))) i++; return i === x.length;
+  };
+  const far = r => (spot(r) ? feet(r, { lat: 39.7392, lon: -104.9903 }) : Infinity);
+  const R = got.map(fromRow).filter(r => r.num === num && (!m[2] || r.frac === m[2]) && says(r, words)), unit = parse(typed).unit;
+  const list = houses(R.sort((a, b) => far(a) - far(b)), { unit, building: '' }).sort((a, b) => far(a.pick) - far(b.pick));
+  return { list: list.slice(0, most), more: list.length > most || !!got.full };
+}

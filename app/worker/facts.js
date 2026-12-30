@@ -30,6 +30,7 @@ export async function ask(url, params, tries = 2) {
 const ADDR = 'County,AddrNum,NumSuf,St_PreMod,PreDir,PreType,StreetName,PostType,PostDir,Building,Unit,PlaceName,Zipcode,Latitude,Longitude';
 export const source = {
   list: async where => { const got = await ask(SVC.address, { where, outFields: ADDR, resultRecordCount: 1000 }), rows = got.map(f => f.attributes); rows.full = got.full; return rows; },
+  near: async where => { const got = await ask(SVC.address, { where, outFields: ADDR, resultRecordCount: 200 }, 1), rows = got.map(f => f.attributes); rows.full = got.full; return rows; }, // one quick try, for guesses while he types
   dirs: async where => (await ask(SVC.address, { where, outFields: 'PreDir,PostDir', returnDistinctValues: 'true' }))
     .map(f => normDir(f.attributes.PreDir) || normDir(f.attributes.PostDir)),
 };
