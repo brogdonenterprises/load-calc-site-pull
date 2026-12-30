@@ -79,13 +79,13 @@ export async function outside(W, req) {
 
 const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript', css: 'text/css', png: 'image/png', json: 'application/json', webmanifest: 'application/manifest+json' };
 /* Starts the real server. patch = {file: [[find, replace], ...]} makes a broken copy of the server or the page. */
-export async function start(W, { vars = {}, patch = {}, port, files = {} } = {}) {
+export async function start(W, { vars = {}, tries, patch = {}, port, files = {} } = {}) {
   const fix = (name, text) => { for (const [a, c] of patch[name] || []) { if (!text.includes(a)) throw new Error('broken copy: not found in ' + name + ': ' + a.slice(0, 60)); text = text.replaceAll(a, c); } return text; };
   for (const f of Object.keys(patch)) if (/^public\//.test(f)) fix(f, readFileSync(join(root, f), 'utf8')); // a broken copy that doesn't apply is found here, not as a page that won't load
   const mods = readdirSync(join(root, 'worker')).filter(f => f.endsWith('.js')).sort((a, z) => (z === 'index.js') - (a === 'index.js'));
   const mf = new Miniflare({
     port, modules: mods.map(f => ({ type: 'ESModule', path: f, contents: fix('worker/' + f, readFileSync(join(root, 'worker', f), 'utf8')) })), modulesRoot: '/',
-    compatibilityDate: '2026-08-01', d1Databases: ['DB'], bindings: { TEAM, AUD, OWNER, BACKUP_KEY: BACKUP, REPORT_KEY: REPORT, TEST: '1', ...vars },
+    compatibilityDate: '2026-08-01', d1Databases: ['DB'], ...(tries ? { ratelimits: { TRIES: { namespace_id: '1', simple: tries } } } : {}), bindings: { TEAM, AUD, OWNER, BACKUP_KEY: BACKUP, REPORT_KEY: REPORT, TEST: '1', ...vars },
     outboundService: r => outside(W, r),
     serviceBindings: { ASSETS: r => { let p = new URL(r.url).pathname; if (p in files) return new Response(files[p], { headers: { 'content-type': 'application/json' } }); if (p === '/') p = '/index.html'; const f = join(root, 'public', p); if (p.includes('..') || !existsSync(f) || !statSync(f).isFile()) return new Response('Not found', { status: 404 }); const x = f.split('.').pop(), d = readFileSync(f); return new Response(/png/.test(x) ? d : fix('public' + p, d.toString()), { headers: { 'content-type': MIME[x] || 'application/octet-stream' } }); } },
   });

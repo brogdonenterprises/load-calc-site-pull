@@ -56,14 +56,14 @@ export function google(ctx, S, G = {}) {
   const iter = L => { let i = 0; L = [...L]; return { hasNext: () => i < L.length, next: () => file(L[i++]) }; };
   const folder = { getId: () => 'folder1', isTrashed: () => !!G.binned, getSharingAccess: () => (G.open ? 'ANYONE' : 'P'), getEditors: () => G.people || [], getViewers: () => [], createFile: (name, body) => { if (G.full) throw new Error('Drive is full'); const f = { id: 'f' + made++, name, body: G.garble ? body.slice(0, 50) : body }; G.files.push(f); return file(f); }, getFiles: () => iter(G.files), getFilesByName: x => iter(G.files.filter(f => f.name === x)) };
   // The script's calls are written as if they wait, so answers are fetched ahead of each run.
-  return { G, async run({ block, feed } = {}) {
+  return { G, async run({ block, feed, fn = 'collect', refuse } = {}) {
     const at = Date.now() + G.now * DAY; class D extends Date { constructor(...a) { super(...(a.length ? a : [at])); } static now() { return at; } }
     const posts = [], P = G.props, ask = n => S.call('/backup/export?log=' + n, { as: '', headers: { authorization: 'Bearer ' + P.READ_KEY } }), ahead = { 0: await ask(0) }; if (P.LOG_AT) ahead[P.LOG_AT] = await ask(P.LOG_AT);
     const box = { console, Date: D, JSON, Number, String, Array, Error, PropertiesService: { getScriptProperties: () => ({ getProperty: k => P[k] ?? null, setProperty: (k, v) => { P[k] = v; }, deleteProperty: k => { delete P[k]; } }) },
-      UrlFetchApp: { fetch: (u, o) => (u.includes('/export') ? (ex => ({ getResponseCode: () => ex.status, getContentText: () => (feed ? feed(ex.t) : ex.t) }))(ahead[u.split('log=')[1]]) : (posts.push(o), { getResponseCode: () => 200 })) },
-      DriveApp: { Access: { PRIVATE: 'P' }, getFolderById: id => { if (id !== 'folder1') throw new Error('no folder'); return folder; }, createFolder: () => folder }, Drive: { Files: { remove: id => { G.files.splice(G.files.findIndex(f => f.id === id), 1); } } }, Utilities: { formatDate: (d, z, f) => new Date(d).toISOString().slice(0, f.length) },
+      UrlFetchApp: { fetch: (u, o) => (u.includes('/export') ? (ex => ({ getResponseCode: () => (refuse ? 401 : ex.status), getContentText: () => (feed ? feed(ex.t) : ex.t) }))(ahead[u.split('log=')[1]]) : (posts.push(o), { getResponseCode: () => 200 })) },
+      DriveApp: { Access: { PRIVATE: 'P' }, getFolderById: id => { if (id !== 'folder1') throw new Error('no folder'); return folder; }, createFolder: () => folder }, Drive: { Files: { remove: id => { G.files.splice(G.files.findIndex(f => f.id === id), 1); } } }, Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }) }, ScriptApp: { getProjectTriggers: () => (G.clock ??= []).map(n => ({ getHandlerFunction: () => n })), newTrigger: n => ({ timeBased: () => ({ everyHours: h => ({ create: () => { (G.clock ??= []).push(n); G.every = h; } }) }) }) }, Utilities: { getUuid: () => crypto.randomUUID(), formatDate: (d, z, f) => new Date(d).toISOString().slice(0, f.length) },
       MailApp: { sendEmail: (to, subject, body) => { if (block) throw new Error('email blocked'); G.mail.push({ to, subject, body }); } } };
-    vm.createContext(box); vm.runInContext(ctx.load('gas/backup.gs') + '\ncollect();', box);
+    vm.createContext(box); vm.runInContext(ctx.load('gas/backup.gs') + '\n' + fn + '();', box);
     for (const o of posts) { const r = await S.call('/backup/report', { method: 'POST', as: '', headers: { authorization: o.headers.Authorization }, body: JSON.parse(o.payload) }); must(r.status === 200, 'report refused'); }
     return G;
   } };

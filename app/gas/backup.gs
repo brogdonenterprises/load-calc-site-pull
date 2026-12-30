@@ -3,10 +3,28 @@
  * The app has no way in here. This script reads one copy from the app and keeps it in a private Drive folder.
  * Runs by itself: collect() every 6 hours. Needs the "Drive API" service turned on (appsscript.json does that),
  * so an old copy is really erased instead of sitting in Drive's trash for another month.
- * Settings (Project Settings > Script properties), typed by the owner: APP, READ_KEY, REPORT_KEY, EMAIL
+ * Settings (Project Settings > Script properties): APP, READ_KEY, REPORT_KEY, EMAIL. The owner runs makeKeys() once, copies the
+ * two keys into Cloudflare himself (READ_KEY goes in as BACKUP_KEY), then runs turnOn() once. The keys are never printed.
  */
+var APP_ADDRESS = ''; // filled in only on the owner's own copy, because this file is public
 var DAY = 86400000, KEEP_DAYS = 29; // checked every 6 hours, so a copy is gone before its 30th day ends
 
+/* Run once. Running it again never changes a key that's already there. */
+function makeKeys() {
+  var p = PropertiesService.getScriptProperties();
+  if (!p.getProperty('APP')) { if (!/^https:\/\/[^\/]+$/.test(APP_ADDRESS)) throw new Error('The app\'s address is missing at the top of this script.'); p.setProperty('APP', APP_ADDRESS); }
+  if (!p.getProperty('EMAIL')) p.setProperty('EMAIL', Session.getEffectiveUser().getEmail());
+  ['READ_KEY', 'REPORT_KEY'].forEach(function (k) { if (!p.getProperty(k)) p.setProperty(k, Utilities.getUuid() + Utilities.getUuid()); });
+  console.log('Both keys are made. They are in Project Settings, under Script properties.');
+}
+/* Makes one backup now. Only if that worked does it start running by itself. */
+function turnOn() {
+  var p = PropertiesService.getScriptProperties(), t = Date.now();
+  collect();
+  if (Number(p.getProperty('LAST_GOOD') || 0) < t) throw new Error('The first backup did not work, so nothing was turned on. The reason is in your email.');
+  if (!ScriptApp.getProjectTriggers().some(function (g) { return g.getHandlerFunction() === 'collect'; })) ScriptApp.newTrigger('collect').timeBased().everyHours(6).create();
+  console.log('The first backup worked. It now runs every 6 hours.');
+}
 function collect() {
   var p = PropertiesService.getScriptProperties(), now = Date.now(), problem = '';
   try {

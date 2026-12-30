@@ -14,6 +14,11 @@ binding = "DB"
 database_name = "load-calc-db"
 database_id = "fill-in-at-setup"
 
+[[ratelimits]] # tries at /backup/, per address, per minute
+name = "TRIES"
+namespace_id = "4101"
+simple = { limit = 20, period = 60 }
+
 [env.test]
 name = "load-calc-test"
 vars = { TEST = "1" }
@@ -21,3 +26,7 @@ vars = { TEST = "1" }
 binding = "DB"
 database_name = "load-calc-test-db"
 database_id = "f4251588-fa6a-49f2-bc45-d160a41b34ef" # the test database, an address and not a key
+[[env.test.ratelimits]] # tries at /backup/, per address, per minute
+name = "TRIES"
+namespace_id = "4102"
+simple = { limit = 20, period = 60 }

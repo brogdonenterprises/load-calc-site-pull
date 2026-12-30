@@ -38,6 +38,8 @@ export default {
 
 /* The backup script in Google. One key can only read. The other can only say which warning emails went out. */
 async function backup(req, env, p) {
+  // This door has no sign-in in front of it, so tries are counted before anything else is done. Google's script needs about 5 in a run.
+  if (env.TRIES && !(await env.TRIES.limit({ key: req.headers.get('cf-connecting-ip') || 'none' })).success) return plain('Too many tries. Wait a minute.', 429);
   const t = await db.now(env);
   if (p === '/backup/export' && req.method === 'GET') {
     if (!(await keyOk(req, env.BACKUP_KEY))) return plain('No.', 401);

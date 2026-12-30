@@ -7,7 +7,8 @@ const more = await import('./lines-more.mjs').then(m => m.L).catch(e => { if (e.
 import { L as causes } from './lines-causes.mjs';
 import { L as causes2 } from './lines-causes2.mjs';
 import guess from './lines-guess.mjs';
-const L = { ...core, ...more, ...causes, ...causes2, ...guess }, a = process.argv.slice(2), broken = a.includes('--broken'), jobs = +(a.find(x => x.startsWith('--jobs='))?.slice(7) || 3), pick = a.filter(x => /^\d+$/.test(x));
+import setup2 from './lines-setup.mjs';
+const L = { ...core, ...more, ...causes, ...causes2, ...guess, ...setup2 }, a = process.argv.slice(2), broken = a.includes('--broken'), jobs = +(a.find(x => x.startsWith('--jobs='))?.slice(7) || 3), pick = a.filter(x => /^\d+$/.test(x));
 const todo = Object.keys(L).filter(n => !pick.length || pick.includes(n)).flatMap(n => (broken ? L[n].bad.map((patch, i) => ({ n, patch, i: i + 1 })) : [{ n }]));
 let clip = Promise.resolve(); // one shared clipboard, so lines that copy take turns
 const CLIP = new Set(['1', '2', '67', '70', '71']);
