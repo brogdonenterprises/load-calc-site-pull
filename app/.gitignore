@@ -1,0 +1,10 @@
+node_modules
+public/county/
+# Backups, restores and local keys hold real addresses or secrets. They never go in this public repository.
+*.sql
+!schema.sql
+*backup*.json
+load-calc-*.json*
+.dev.vars*
+.env*
+.wrangler/

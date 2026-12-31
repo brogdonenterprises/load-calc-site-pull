@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Load Calc: copy old notes</title>
+<style>:root{color-scheme:light dark}body{font:18px/1.5 system-ui,sans-serif;max-width:680px;margin:0 auto;padding:20px}button{font:inherit;font-weight:700;min-height:52px;padding:10px 20px;border-radius:10px;border:0;background:#0d5c63;color:#fff}textarea{font:16px/1.4 ui-monospace,monospace;width:100%;height:46vh;margin:14px 0;padding:10px;box-sizing:border-box}</style>
+</head>
+<body>
+<h1>Load Calc has moved</h1>
+<p>This page doesn't look up houses anymore. It only copies out the notes this device saved here before. Copying erases nothing.</p>
+<p id="count"></p>
+<button id="copy" type="button">Copy my saved notes</button>
+<p id="said" role="status"></p>
+<textarea id="out" readonly hidden aria-label="Your saved notes"></textarea>
+<script>
+{
+const NAMES={wx:'Weather station and outdoor design temps',indoor:'Indoor design temps',orient:'House orientation',sqft:'Conditioned square feet, by floor',stories:'Stories and ceiling heights',bsmt:'Basement or crawlspace',win:'Window and glass door area',winu:'Window type',shade:'Shading',sky:'Skylights',ceil:'Ceiling under attic',walls:'Walls',floors:'Floors over garage or crawlspace',doors:'Exterior doors',infil:'Air tightness',fire:'Fireplaces',ducts:'Ducts',vent:'Mechanical ventilation',occ:'Occupants and appliances',extra:'Unusual loads'};
+const $=s=>document.querySelector(s),many=(n,w)=>n+' '+w+(n===1?'':'s');
+function read(){
+  const out=[],bad=[];
+  for(let i=0;i<localStorage.length;i++){
+    const k=localStorage.key(i);if(!k.startsWith('lcsp:ck:'))continue;
+    const key=k.slice(8);let v;try{v=JSON.parse(localStorage.getItem(k))}catch(e){bad.push({key,raw:localStorage.getItem(k)});continue}
+    if(!v||typeof v!=='object')continue;
+    const checks=Object.keys(v).filter(c=>c!=='_notes'&&v[c]===true),notes=String(v._notes||'');
+    if(checks.length||notes)out.push({key,address:key==='none'?'':key,notes,checks});
+  }
+  for(const b of bad)out.push({key:b.key,address:b.key==='none'?'':b.key,notes:b.raw,checks:[]});
+  return out.sort((a,b)=>a.key<b.key?-1:1);
+}
+let H=[],err='';try{H=read()}catch(e){err='This browser won\'t let the page read saved notes. Try the browser you used before.'}
+const words=H.reduce((n,h)=>n+h.notes.split(/\s+/).filter(Boolean).length,0),ticks=H.reduce((n,h)=>n+h.checks.length,0);
+const total=many(H.length,'saved house')+', '+many(words,'word')+' and '+many(ticks,'check');
+$('#count').textContent=err||(H.length?'On this device: '+total+'.':'No saved notes on this device. If you used another device or browser, open this page there.');
+$('#copy').hidden=!H.length;
+const text=()=>{
+  const b=new TextEncoder().encode(JSON.stringify({houses:H}));let s='';for(const c of b)s+=String.fromCharCode(c);
+  return ['OLD LOAD CALC NOTES: '+total,'',...H.flatMap(h=>['== '+(h.address||'No address'),h.checks.length?'Checked: '+h.checks.map(c=>NAMES[c]||c).join('; '):'Nothing checked',h.notes||'No notes','']),'Leave the next line in. The new app reads it.','LOADCALC1:'+btoa(s)].join('\n');
+};
+$('#copy').addEventListener('click',()=>{
+  const o=$('#out');o.value=text();o.hidden=false;
+  const ok=()=>{$('#said').textContent='Copied: '+total+'. Nothing was erased.'},no=()=>{o.focus();o.select();let d=false;try{d=document.execCommand('copy')}catch(e){}d?ok():$('#said').textContent='This device blocked copying. Press and hold the box below, tap Select All, then Copy.'};
+  navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(o.value).then(ok,no):no();
+});
+}
+</script>
+</body>
+</html>

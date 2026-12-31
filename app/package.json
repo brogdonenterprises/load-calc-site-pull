@@ -1,0 +1,13 @@
+{
+  "name": "load-calc",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node test/run.mjs"
+  },
+  "devDependencies": {
+    "leaflet": "^1.9.4",
+    "miniflare": "^4.20260730.0",
+    "wrangler": "^4.177.0"
+  }
+}
