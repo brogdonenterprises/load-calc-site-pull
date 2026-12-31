@@ -309,7 +309,7 @@ function summary() {
 }
 const plainWords = s => String(s).toLowerCase().replace(/,(?=\d{3})/g, '').replace(/sq\s*ft|square feet/g, '').trim();
 const differs = l => { const a = plainWords(text('t.' + l.id)), b = plainWords(l.value); return !!a && a !== b && !(/^[\d.]+$/.test(a) && +a === +b); };
-const credit = t => `State of Colorado Public addresses were accessed on ${date(t)} from https://gis.colorado.gov/public/rest/services/Address_and_Parcel. Buildings: FEMA USA Structures. Photo: USGS.`;
+const credit = t => `State of Colorado Public addresses were accessed on ${date(t)} from https://gis.colorado.gov/public/rest/services/Address_and_Parcel. Buildings: FEMA USA Structures. Photo: USGS, USDA, and Jefferson County and DRCOG 2022 (CC BY 3.0).`;
 function permitLines(P) {
   const start = 'Denver\'s online records start June 7, 2015.';
   if (P.state === 'failed') return ['Permits couldn\'t load.'];
@@ -415,7 +415,7 @@ function drawHouse() {
   const lines = r.lines.map(li), rest = Object.entries({ ...TYPE, ...EXTRA }).filter(([k]) => !shown.has(k)).map(([k, name]) => el('li', { 'data-fact': k }, el('div', { class: 'n' }, name), EXTRA[k] ? el('p', { class: 'note' }, 'Not in public records. Check on site.') : null, typeBox(k, name, text('t.' + k).trim())));
   const facts = el('div', { class: 'card' }, el('h2', {}, 'Facts'), el('ul', { class: 'facts', id: 'facts' }, lines, rest));
   const off = r.office && OFFICE[r.office.replace(/ \(outside.*/, '')];
-  const side = el('div', {}, F ? el('div', { class: 'card' }, el('h2', {}, 'Lot and roof'), el('div', { id: 'map', role: 'img', 'aria-label': 'Satellite photo with the lot and building outlined' }), el('p', { class: 'small', id: 'mapnote' }, 'Blue is the lot. Orange is the building used. The photo can be blurry up close.')) : null,
+  const side = el('div', {}, F ? el('div', { class: 'card' }, el('h2', {}, 'Lot and roof'), el('div', { id: 'map', role: 'img', 'aria-label': 'Satellite photo with the lot and building outlined' }), el('p', { class: 'small', id: 'mapnote' }, 'Blue is the lot. Orange is the building used.')) : null,
     F ? el('div', { class: 'card', id: 'permits' }, el('h2', {}, 'Permits'), P.permits ? permitLines(P.permits).map(t => el('p', {}, t)) : null, el('div', { class: 'row' }, off?.url ? link('Open ' + off.name, off.url) : null, off?.call ? el('p', {}, `${off.url ? 'Or call' : `Call the ${off.name} for permits:`} `, el('a', { href: 'tel:' + off.call.replace(/\D/g, '') }, off.call)) : off ? null : el('p', {}, r.office ? `Call the ${r.office.replace(/ \(outside.*/, '')} building office for permits. This app has no tested link for it.` : 'The permit office isn\'t known yet.'), off && !off.search && off.url ? el('p', { class: 'small' }, 'This page doesn\'t say you can look up old permits. You may have to call.') : null, r.assessor ? link('Open the assessor\'s page', r.assessor) : null)) : null,
     el('div', { class: 'card', id: 'safety' }, el('h2', {}, 'Safety'), el('p', {}, 'This app isn\'t a safety inspection.'), SAFE.map(([n, t]) => el('p', {}, chip('stop', STOP), ' ', el('b', {}, n + ': '), t))));
   box.push(el('div', { class: 'split' }, facts, side));
@@ -430,12 +430,18 @@ async function choose(key) { const id = H.id; set('b.use', key); await flush(); 
 function drawMap(P) {
   map?.remove(); map = null; if (!window.L || !$('#map') || tab !== 'house') return;
   const m = map = L.map('map', { scrollWheelZoom: false, attributionControl: true, zoomAnimation: false }), pt = [H.match.lat, H.match.lon];
-  const Photo = L.TileLayer.extend({ getTileUrl(c) { const s = 256, a = this._map.options.crs, z = c.z, nw = a.project(a.pointToLatLng(L.point(c.x * s, c.y * s), z)), se = a.project(a.pointToLatLng(L.point((c.x + 1) * s, (c.y + 1) * s), z)); return `https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/export?bbox=${nw.x},${se.y},${se.x},${nw.y}&bboxSR=3857&imageSR=3857&size=512,512&format=jpg&f=image`; } });
-  let bad = 0; new Photo('', { maxZoom: 20, attribution: 'USGS The National Map' }).on('tileerror', () => { if (!bad++ && $('#mapnote')) $('#mapnote').textContent = 'The photo couldn\'t load. The outlines still show.'; }).addTo(m);
+  // A quick, rough photo first. A sharper one lands on top: Jefferson County's 6-inch photo where it reaches, a 1-foot government one elsewhere.
+  const photo = (url, name, o = {}) => new (L.TileLayer.extend({ getTileUrl(c) { const s = this.getTileSize().x, a = m.options.crs, at = (x, y) => a.project(a.pointToLatLng(L.point(x * s, y * s), c.z)), nw = at(c.x, c.y), se = at(c.x + 1, c.y + 1); return `${url}?bbox=${nw.x},${se.y},${se.x},${nw.y}&bboxSR=3857&imageSR=3857&size=512,512&format=jpg${o.clear ? 'png' : ''}&f=image`; } }))('', { maxZoom: 20, attribution: name, ...o });
+  const J = /^jefferson$/i.test(H.match.county), got = new Set(), wait = new Set(); let slow = true;
+  const note = () => { const n = $('#mapnote'); if (map !== m || !n) return; const sharp = got.has('usda') || (J && got.has('jeffco')); n.textContent = 'Blue is the lot. Orange is the building used.' + (sharp ? '' : wait.size ? ' Getting a sharper photo. This can take up to half a minute.' : got.size ? ' The sharper photo couldn\'t load, so this one is blurry up close.' : ' The photo couldn\'t load. The outlines still show.'); };
+  const add = (k, l) => { wait.add(k); l.on('tileload', () => { got.add(k); note(); }).on('load', () => { wait.delete(k); if (k === 'jeffco' && J && !got.has(k) && slow) { slow = false; usda(); } note(); }).addTo(m); };
+  const usda = () => add('usda', photo('https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer/exportImage', 'USDA', { tileSize: 512, zIndex: 2 }));
   const flip = r => r.map(([x, y]) => [y, x]); let b = null;
   if (P.parcel?.shape) { const s = L.polygon(P.parcel.shape.rings.map(flip), { color: '#2f7bff', weight: 3, fill: false }).addTo(m); b = s.getBounds(); }
   const u = P.building?.state === 'ok' ? P.building.list[P.building.use] : null; if (u) L.polygon(flip(u.ring), { color: '#ff8a00', weight: 3, fillOpacity: .12 }).addTo(m);
   m.setView(pt, 19); if (b) m.fitBounds(b, { maxZoom: 19, padding: [12, 12] });
+  add('usgs', photo('https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/export', 'USGS The National Map', { zIndex: 1 })); if (!J) usda();
+  const area = [[39.12, -105.411], [39.93, -105.034]]; if (L.latLngBounds(area).contains(pt)) add('jeffco', photo('https://gisportal.jeffco.us/image/rest/services/DRAPP/DRAPP2022/ImageServer/exportImage', 'Jefferson County and DRCOG 2022 (CC BY 3.0)', { clear: true, zIndex: 3, bounds: area })); note();
 }
 function drawChecks() {
   if (!H) return fill('#t-checks', blank('No house open', 'The checklist belongs to one house. Pull an address or open one from your catalog.'));

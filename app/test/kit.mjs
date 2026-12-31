@@ -11,6 +11,7 @@ export const must = (ok, say) => { if (!ok) throw new Error(say); };
 export const has = (t, s) => must(String(t).includes(s), `expected "${s}" in: ${String(t).replace(/\s+/g, ' ').slice(0, 260)}`);
 export const hasnt = (t, s) => must(!String(t).includes(s), `did not expect "${s}" in: ${String(t).replace(/\s+/g, ' ').slice(0, 260)}`);
 export const DAY = 86400e3;
+export const PHOTOS = /^https:\/\/(basemap\.nationalmap\.gov|imagery\.nationalmap\.gov|gisportal\.jeffco\.us\/image)\//; // every place a photo can come from
 
 export class Ctx {
   constructor(patch = {}) { this.patch = patch; this.end = []; this.errors = []; }
@@ -20,7 +21,7 @@ export class Ctx {
     browser ??= await pw.chromium.launch();
     const c = await browser.newContext({ viewport: { width: 820, height: 1100 }, ...o }); this.end.push(() => c.close());
     c.seen = []; c.on('request', r => c.seen.push(r.method() + ' ' + r.url()));
-    if (!o.photo) await c.route('https://basemap.nationalmap.gov/**', r => r.fulfill({ contentType: 'image/png', body: readFileSync(new URL('../public/icon.png', import.meta.url)) }));
+    if (!o.photo) await c.route(PHOTOS, r => r.fulfill({ contentType: 'image/png', body: readFileSync(new URL('../public/icon.png', import.meta.url)) }));
     if (o.init) await c.addInitScript(o.init);
     const p = await c.newPage(); p.setDefaultTimeout(9000); p.on('pageerror', e => this.errors.push(e.message));
     p.D = D; await p.goto(D.url); await this.ready(p); return p;
